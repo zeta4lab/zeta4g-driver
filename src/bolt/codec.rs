@@ -20,8 +20,8 @@
 use bytes::{Buf, BufMut, BytesMut};
 use tokio_util::codec::{Decoder, Encoder};
 
-use super::packstream::{decode, encode, PackStreamValue};
 use super::message::{BoltRequest, BoltResponse};
+use super::packstream::{decode, encode, PackStreamValue};
 use super::BoltError;
 
 /// Maximum chunk size (16KB)
@@ -182,8 +182,8 @@ impl Decoder for BoltRequestCodec {
                     .as_structure()
                     .ok_or_else(|| BoltError::Protocol("Expected structure".to_string()))?;
 
-                let request = BoltRequest::from_structure(structure)
-                    .map_err(|e| BoltError::PackStream(e))?;
+                let request =
+                    BoltRequest::from_structure(structure).map_err(|e| BoltError::PackStream(e))?;
 
                 Ok(Some(request))
             }
@@ -277,9 +277,10 @@ mod tests {
         let mut buf = BytesMut::new();
 
         // Encode a structure
-        let structure = PackStreamStructure::new(0x70, vec![
-            PackStreamValue::Map(std::collections::HashMap::new()),
-        ]);
+        let structure = PackStreamStructure::new(
+            0x70,
+            vec![PackStreamValue::Map(std::collections::HashMap::new())],
+        );
         let value = PackStreamValue::Structure(structure);
         codec.encode(value, &mut buf).unwrap();
 
@@ -384,9 +385,18 @@ mod tests {
         codec.encode(PackStreamValue::Integer(3), &mut buf).unwrap();
 
         // Decode all
-        assert_eq!(codec.decode(&mut buf).unwrap().unwrap().as_int().unwrap(), 1);
-        assert_eq!(codec.decode(&mut buf).unwrap().unwrap().as_int().unwrap(), 2);
-        assert_eq!(codec.decode(&mut buf).unwrap().unwrap().as_int().unwrap(), 3);
+        assert_eq!(
+            codec.decode(&mut buf).unwrap().unwrap().as_int().unwrap(),
+            1
+        );
+        assert_eq!(
+            codec.decode(&mut buf).unwrap().unwrap().as_int().unwrap(),
+            2
+        );
+        assert_eq!(
+            codec.decode(&mut buf).unwrap().unwrap().as_int().unwrap(),
+            3
+        );
         assert!(codec.decode(&mut buf).unwrap().is_none());
     }
 }

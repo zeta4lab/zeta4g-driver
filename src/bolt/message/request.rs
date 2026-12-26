@@ -20,9 +20,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use super::tag;
-use crate::bolt::packstream::{
-    PackStreamError, PackStreamStructure, PackStreamValue,
-};
+use crate::bolt::packstream::{PackStreamError, PackStreamStructure, PackStreamValue};
 
 /// Access mode for transactions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -93,12 +91,18 @@ impl AuthToken {
     /// Convert to PackStream map.
     pub fn to_map(&self) -> HashMap<String, PackStreamValue> {
         let mut map = HashMap::new();
-        map.insert("scheme".to_string(), PackStreamValue::String(self.scheme.clone()));
+        map.insert(
+            "scheme".to_string(),
+            PackStreamValue::String(self.scheme.clone()),
+        );
         if let Some(ref p) = self.principal {
             map.insert("principal".to_string(), PackStreamValue::String(p.clone()));
         }
         if let Some(ref c) = self.credentials {
-            map.insert("credentials".to_string(), PackStreamValue::String(c.clone()));
+            map.insert(
+                "credentials".to_string(),
+                PackStreamValue::String(c.clone()),
+            );
         }
         if let Some(ref r) = self.realm {
             map.insert("realm".to_string(), PackStreamValue::String(r.clone()));
@@ -111,20 +115,24 @@ impl AuthToken {
 
     /// Parse from PackStream map.
     pub fn from_map(map: &HashMap<String, PackStreamValue>) -> Option<Self> {
-        let scheme = map.get("scheme")
+        let scheme = map
+            .get("scheme")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or_else(|| "none".to_string());
 
-        let principal = map.get("principal")
+        let principal = map
+            .get("principal")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
-        let credentials = map.get("credentials")
+        let credentials = map
+            .get("credentials")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
-        let realm = map.get("realm")
+        let realm = map
+            .get("realm")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
@@ -304,10 +312,7 @@ impl HelloMessage {
             }
         }
         if let Some(ref routing) = self.routing {
-            extra.insert(
-                "routing".to_string(),
-                PackStreamValue::Map(routing.clone()),
-            );
+            extra.insert("routing".to_string(), PackStreamValue::Map(routing.clone()));
         }
         if let Some(ref patches) = self.patch_bolt {
             let list: Vec<PackStreamValue> = patches
@@ -323,15 +328,19 @@ impl HelloMessage {
     /// Parse from PackStream structure.
     pub fn from_structure(s: &PackStreamStructure) -> Result<Self, PackStreamError> {
         if s.tag != tag::HELLO {
-            return Err(PackStreamError::InvalidStructure("Expected HELLO tag".to_string()));
+            return Err(PackStreamError::InvalidStructure(
+                "Expected HELLO tag".to_string(),
+            ));
         }
         if s.fields.is_empty() {
-            return Err(PackStreamError::InvalidStructure("HELLO requires extra map".to_string()));
+            return Err(PackStreamError::InvalidStructure(
+                "HELLO requires extra map".to_string(),
+            ));
         }
 
-        let extra = s.fields[0]
-            .as_map()
-            .ok_or_else(|| PackStreamError::InvalidStructure("HELLO extra must be map".to_string()))?;
+        let extra = s.fields[0].as_map().ok_or_else(|| {
+            PackStreamError::InvalidStructure("HELLO extra must be map".to_string())
+        })?;
 
         let user_agent = extra
             .get("user_agent")
@@ -357,8 +366,16 @@ impl HelloMessage {
 
         let mut remaining = HashMap::new();
         for (k, v) in extra {
-            if !["user_agent", "scheme", "principal", "credentials", "realm", "routing", "patch_bolt"]
-                .contains(&k.as_str())
+            if ![
+                "user_agent",
+                "scheme",
+                "principal",
+                "credentials",
+                "realm",
+                "routing",
+                "patch_bolt",
+            ]
+            .contains(&k.as_str())
             {
                 remaining.insert(k.clone(), v.clone());
             }
@@ -409,17 +426,17 @@ impl RunMessage {
 
     /// Set database name.
     pub fn with_database(mut self, db: &str) -> Self {
-        self.extra.insert("db".to_string(), PackStreamValue::String(db.to_string()));
+        self.extra
+            .insert("db".to_string(), PackStreamValue::String(db.to_string()));
         self
     }
 
     /// Set bookmark(s).
     pub fn with_bookmarks(mut self, bookmarks: Vec<String>) -> Self {
-        let list: Vec<PackStreamValue> = bookmarks
-            .into_iter()
-            .map(PackStreamValue::String)
-            .collect();
-        self.extra.insert("bookmarks".to_string(), PackStreamValue::List(list));
+        let list: Vec<PackStreamValue> =
+            bookmarks.into_iter().map(PackStreamValue::String).collect();
+        self.extra
+            .insert("bookmarks".to_string(), PackStreamValue::List(list));
         self
     }
 
@@ -438,27 +455,32 @@ impl RunMessage {
     /// Parse from PackStream structure.
     pub fn from_structure(s: &PackStreamStructure) -> Result<Self, PackStreamError> {
         if s.tag != tag::RUN {
-            return Err(PackStreamError::InvalidStructure("Expected RUN tag".to_string()));
+            return Err(PackStreamError::InvalidStructure(
+                "Expected RUN tag".to_string(),
+            ));
         }
         if s.fields.len() < 2 {
-            return Err(PackStreamError::InvalidStructure("RUN requires query and parameters".to_string()));
+            return Err(PackStreamError::InvalidStructure(
+                "RUN requires query and parameters".to_string(),
+            ));
         }
 
         let query = s.fields[0]
             .as_str()
-            .ok_or_else(|| PackStreamError::InvalidStructure("RUN query must be string".to_string()))?
+            .ok_or_else(|| {
+                PackStreamError::InvalidStructure("RUN query must be string".to_string())
+            })?
             .to_string();
 
         let parameters = s.fields[1]
             .as_map()
-            .ok_or_else(|| PackStreamError::InvalidStructure("RUN parameters must be map".to_string()))?
+            .ok_or_else(|| {
+                PackStreamError::InvalidStructure("RUN parameters must be map".to_string())
+            })?
             .clone();
 
         let extra = if s.fields.len() > 2 {
-            s.fields[2]
-                .as_map()
-                .cloned()
-                .unwrap_or_default()
+            s.fields[2].as_map().cloned().unwrap_or_default()
         } else {
             HashMap::new()
         };
@@ -511,16 +533,15 @@ impl PullMessage {
     /// Parse from PackStream structure.
     pub fn from_structure(s: &PackStreamStructure) -> Result<Self, PackStreamError> {
         if s.tag != tag::PULL {
-            return Err(PackStreamError::InvalidStructure("Expected PULL tag".to_string()));
+            return Err(PackStreamError::InvalidStructure(
+                "Expected PULL tag".to_string(),
+            ));
         }
 
         // Bolt 4.0+ uses extra map
         let (n, qid) = if !s.fields.is_empty() {
             if let Some(extra) = s.fields[0].as_map() {
-                let n = extra
-                    .get("n")
-                    .and_then(|v| v.as_int())
-                    .unwrap_or(-1);
+                let n = extra.get("n").and_then(|v| v.as_int()).unwrap_or(-1);
                 let qid = extra.get("qid").and_then(|v| v.as_int());
                 (n, qid)
             } else {
@@ -574,15 +595,14 @@ impl DiscardMessage {
     /// Parse from PackStream structure.
     pub fn from_structure(s: &PackStreamStructure) -> Result<Self, PackStreamError> {
         if s.tag != tag::DISCARD {
-            return Err(PackStreamError::InvalidStructure("Expected DISCARD tag".to_string()));
+            return Err(PackStreamError::InvalidStructure(
+                "Expected DISCARD tag".to_string(),
+            ));
         }
 
         let (n, qid) = if !s.fields.is_empty() {
             if let Some(extra) = s.fields[0].as_map() {
-                let n = extra
-                    .get("n")
-                    .and_then(|v| v.as_int())
-                    .unwrap_or(-1);
+                let n = extra.get("n").and_then(|v| v.as_int()).unwrap_or(-1);
                 let qid = extra.get("qid").and_then(|v| v.as_int());
                 (n, qid)
             } else {
@@ -668,10 +688,7 @@ impl BeginMessage {
         }
 
         if self.mode == AccessMode::Read {
-            extra.insert(
-                "mode".to_string(),
-                PackStreamValue::String("r".to_string()),
-            );
+            extra.insert("mode".to_string(), PackStreamValue::String("r".to_string()));
         }
 
         if let Some(ref db) = self.database {
@@ -691,7 +708,9 @@ impl BeginMessage {
     /// Parse from PackStream structure.
     pub fn from_structure(s: &PackStreamStructure) -> Result<Self, PackStreamError> {
         if s.tag != tag::BEGIN {
-            return Err(PackStreamError::InvalidStructure("Expected BEGIN tag".to_string()));
+            return Err(PackStreamError::InvalidStructure(
+                "Expected BEGIN tag".to_string(),
+            ));
         }
 
         let extra = if !s.fields.is_empty() {
@@ -700,17 +719,20 @@ impl BeginMessage {
             HashMap::new()
         };
 
-        let bookmarks = extra.get("bookmarks").and_then(|v| {
-            if let PackStreamValue::List(list) = v {
-                Some(
-                    list.iter()
-                        .filter_map(|item| item.as_str().map(|s| s.to_string()))
-                        .collect(),
-                )
-            } else {
-                None
-            }
-        }).unwrap_or_default();
+        let bookmarks = extra
+            .get("bookmarks")
+            .and_then(|v| {
+                if let PackStreamValue::List(list) = v {
+                    Some(
+                        list.iter()
+                            .filter_map(|item| item.as_str().map(|s| s.to_string()))
+                            .collect(),
+                    )
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default();
 
         let tx_timeout = extra
             .get("tx_timeout")
@@ -813,27 +835,37 @@ impl RouteMessage {
     /// Parse from PackStream structure.
     pub fn from_structure(s: &PackStreamStructure) -> Result<Self, PackStreamError> {
         if s.tag != tag::ROUTE {
-            return Err(PackStreamError::InvalidStructure("Expected ROUTE tag".to_string()));
+            return Err(PackStreamError::InvalidStructure(
+                "Expected ROUTE tag".to_string(),
+            ));
         }
 
-        let routing = s.fields.get(0)
+        let routing = s
+            .fields
+            .get(0)
             .and_then(|v| v.as_map())
             .cloned()
             .unwrap_or_default();
 
-        let bookmarks = s.fields.get(1).and_then(|v| {
-            if let PackStreamValue::List(list) = v {
-                Some(
-                    list.iter()
-                        .filter_map(|item| item.as_str().map(|s| s.to_string()))
-                        .collect(),
-                )
-            } else {
-                None
-            }
-        }).unwrap_or_default();
+        let bookmarks = s
+            .fields
+            .get(1)
+            .and_then(|v| {
+                if let PackStreamValue::List(list) = v {
+                    Some(
+                        list.iter()
+                            .filter_map(|item| item.as_str().map(|s| s.to_string()))
+                            .collect(),
+                    )
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default();
 
-        let database = s.fields.get(2)
+        let database = s
+            .fields
+            .get(2)
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
@@ -867,24 +899,24 @@ impl LogonMessage {
 
     /// Convert to PackStream structure.
     pub fn to_structure(&self) -> PackStreamStructure {
-        PackStreamStructure::new(
-            tag::LOGON,
-            vec![PackStreamValue::Map(self.auth.to_map())],
-        )
+        PackStreamStructure::new(tag::LOGON, vec![PackStreamValue::Map(self.auth.to_map())])
     }
 
     /// Parse from PackStream structure.
     pub fn from_structure(s: &PackStreamStructure) -> Result<Self, PackStreamError> {
         if s.tag != tag::LOGON {
-            return Err(PackStreamError::InvalidStructure("Expected LOGON tag".to_string()));
+            return Err(PackStreamError::InvalidStructure(
+                "Expected LOGON tag".to_string(),
+            ));
         }
 
-        let auth_map = s.fields.get(0)
-            .and_then(|v| v.as_map())
-            .ok_or_else(|| PackStreamError::InvalidStructure("LOGON requires auth map".to_string()))?;
+        let auth_map = s.fields.get(0).and_then(|v| v.as_map()).ok_or_else(|| {
+            PackStreamError::InvalidStructure("LOGON requires auth map".to_string())
+        })?;
 
-        let auth = AuthToken::from_map(auth_map)
-            .ok_or_else(|| PackStreamError::InvalidStructure("Invalid auth in LOGON".to_string()))?;
+        let auth = AuthToken::from_map(auth_map).ok_or_else(|| {
+            PackStreamError::InvalidStructure("Invalid auth in LOGON".to_string())
+        })?;
 
         Ok(Self { auth })
     }
@@ -896,8 +928,7 @@ mod tests {
 
     #[test]
     fn test_hello_message() {
-        let msg = HelloMessage::new("Zeta4G/1.0")
-            .with_auth(AuthToken::basic("zeta4g", "password"));
+        let msg = HelloMessage::new("Zeta4G/1.0").with_auth(AuthToken::basic("zeta4g", "password"));
 
         let structure = msg.to_structure();
         assert_eq!(structure.tag, tag::HELLO);
@@ -910,10 +941,13 @@ mod tests {
     #[test]
     fn test_run_message() {
         let mut params = HashMap::new();
-        params.insert("name".to_string(), PackStreamValue::String("Alice".to_string()));
+        params.insert(
+            "name".to_string(),
+            PackStreamValue::String("Alice".to_string()),
+        );
 
-        let msg = RunMessage::new("MATCH (n:Person {name: $name}) RETURN n")
-            .with_parameters(params);
+        let msg =
+            RunMessage::new("MATCH (n:Person {name: $name}) RETURN n").with_parameters(params);
 
         let structure = msg.to_structure();
         assert_eq!(structure.tag, tag::RUN);

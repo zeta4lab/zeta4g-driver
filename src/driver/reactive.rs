@@ -87,7 +87,10 @@ impl ReactiveRecordStream {
     }
 
     /// mpsc 채널에서 생성
-    pub fn from_channel(rx: mpsc::Receiver<DriverResult<Record>>, keys: Option<Vec<String>>) -> Self {
+    pub fn from_channel(
+        rx: mpsc::Receiver<DriverResult<Record>>,
+        keys: Option<Vec<String>>,
+    ) -> Self {
         Self {
             inner: Box::pin(ReceiverStream::new(rx)),
             keys,
@@ -111,10 +114,7 @@ impl ReactiveRecordStream {
     pub async fn collect(self) -> Vec<Record> {
         use tokio_stream::StreamExt;
 
-        self.inner
-            .filter_map(|r| r.ok())
-            .collect()
-            .await
+        self.inner.filter_map(|r| r.ok()).collect().await
     }
 
     /// 모든 레코드 수집 (에러 포함)
@@ -135,21 +135,14 @@ impl ReactiveRecordStream {
     pub async fn first(self) -> Option<Record> {
         use tokio_stream::StreamExt;
 
-        self.inner
-            .filter_map(|r| r.ok())
-            .next()
-            .await
+        self.inner.filter_map(|r| r.ok()).next().await
     }
 
     /// 단일 레코드 (정확히 1개)
     pub async fn single(self) -> DriverResult<Record> {
         use tokio_stream::StreamExt;
 
-        let records: Vec<_> = self.inner
-            .filter_map(|r| r.ok())
-            .take(2)
-            .collect()
-            .await;
+        let records: Vec<_> = self.inner.filter_map(|r| r.ok()).take(2).collect().await;
 
         if records.len() != 1 {
             return Err(DriverError::type_conversion(format!(
@@ -245,16 +238,11 @@ pub struct MappedStream<T> {
 }
 
 impl<T: Send + 'static> MappedStream<T> {
-    fn new<F>(
-        source: Pin<Box<dyn Stream<Item = DriverResult<Record>> + Send>>,
-        mut f: F,
-    ) -> Self
+    fn new<F>(source: Pin<Box<dyn Stream<Item = DriverResult<Record>> + Send>>, mut f: F) -> Self
     where
         F: FnMut(Record) -> T + Send + 'static,
     {
-        let mapped = tokio_stream::StreamExt::filter_map(source, move |r| {
-            r.ok().map(&mut f)
-        });
+        let mapped = tokio_stream::StreamExt::filter_map(source, move |r| r.ok().map(&mut f));
         Self {
             inner: Box::pin(mapped),
         }
@@ -334,10 +322,7 @@ impl FilteredStream {
     /// 모든 레코드 수집
     pub async fn collect(self) -> Vec<Record> {
         use tokio_stream::StreamExt;
-        self.inner
-            .filter_map(|r| r.ok())
-            .collect()
-            .await
+        self.inner.filter_map(|r| r.ok()).collect().await
     }
 
     /// 매핑
@@ -381,10 +366,7 @@ pub struct TakeStream {
 }
 
 impl TakeStream {
-    fn new(
-        source: Pin<Box<dyn Stream<Item = DriverResult<Record>> + Send>>,
-        n: usize,
-    ) -> Self {
+    fn new(source: Pin<Box<dyn Stream<Item = DriverResult<Record>> + Send>>, n: usize) -> Self {
         let taken = tokio_stream::StreamExt::take(source, n);
         Self {
             inner: Box::pin(taken),
@@ -394,10 +376,7 @@ impl TakeStream {
     /// 모든 레코드 수집
     pub async fn collect(self) -> Vec<Record> {
         use tokio_stream::StreamExt;
-        self.inner
-            .filter_map(|r| r.ok())
-            .collect()
-            .await
+        self.inner.filter_map(|r| r.ok()).collect().await
     }
 
     /// 매핑
@@ -428,10 +407,7 @@ pub struct SkipStream {
 }
 
 impl SkipStream {
-    fn new(
-        source: Pin<Box<dyn Stream<Item = DriverResult<Record>> + Send>>,
-        n: usize,
-    ) -> Self {
+    fn new(source: Pin<Box<dyn Stream<Item = DriverResult<Record>> + Send>>, n: usize) -> Self {
         let skipped = tokio_stream::StreamExt::skip(source, n);
         Self {
             inner: Box::pin(skipped),
@@ -441,10 +417,7 @@ impl SkipStream {
     /// 모든 레코드 수집
     pub async fn collect(self) -> Vec<Record> {
         use tokio_stream::StreamExt;
-        self.inner
-            .filter_map(|r| r.ok())
-            .collect()
-            .await
+        self.inner.filter_map(|r| r.ok()).collect().await
     }
 
     /// 제한
@@ -659,16 +632,18 @@ impl StreamProducer {
 
     /// 레코드 전송
     pub async fn send(&self, record: Record) -> DriverResult<()> {
-        self.tx.send(Ok(record)).await.map_err(|_| {
-            DriverError::connection("Stream receiver dropped")
-        })
+        self.tx
+            .send(Ok(record))
+            .await
+            .map_err(|_| DriverError::connection("Stream receiver dropped"))
     }
 
     /// 에러 전송
     pub async fn send_error(&self, error: DriverError) -> DriverResult<()> {
-        self.tx.send(Err(error)).await.map_err(|_| {
-            DriverError::connection("Stream receiver dropped")
-        })
+        self.tx
+            .send(Err(error))
+            .await
+            .map_err(|_| DriverError::connection("Stream receiver dropped"))
     }
 
     /// 레코드 배치 전송
@@ -696,15 +671,18 @@ impl StreamProducer {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::types::Value;
+    use super::*;
 
     fn create_test_records(count: usize) -> Vec<Record> {
         (0..count)
             .map(|i| {
                 Record::new(
                     vec!["id".into(), "name".into()],
-                    vec![Value::Integer(i as i64), Value::String(format!("Item{}", i))],
+                    vec![
+                        Value::Integer(i as i64),
+                        Value::String(format!("Item{}", i)),
+                    ],
                 )
             })
             .collect()
@@ -715,7 +693,10 @@ mod tests {
         let records = create_test_records(5);
         let stream = ReactiveRecordStream::from_records(records);
 
-        assert_eq!(stream.keys(), Some(["id", "name"].map(String::from).as_slice()));
+        assert_eq!(
+            stream.keys(),
+            Some(["id", "name"].map(String::from).as_slice())
+        );
 
         let collected = stream.collect().await;
         assert_eq!(collected.len(), 5);
@@ -762,10 +743,7 @@ mod tests {
         let records = create_test_records(5);
         let stream = ReactiveRecordStream::from_records(records);
 
-        let mapped: Vec<i64> = stream
-            .map(|r| r.get_int("id").unwrap())
-            .collect()
-            .await;
+        let mapped: Vec<i64> = stream.map(|r| r.get_int("id").unwrap()).collect().await;
 
         assert_eq!(mapped, vec![0, 1, 2, 3, 4]);
     }
@@ -845,12 +823,14 @@ mod tests {
         let counter = Arc::new(Mutex::new(0));
         let counter_clone = Arc::clone(&counter);
 
-        stream.for_each(|_| {
-            let c = Arc::clone(&counter_clone);
-            async move {
-                *c.lock() += 1;
-            }
-        }).await;
+        stream
+            .for_each(|_| {
+                let c = Arc::clone(&counter_clone);
+                async move {
+                    *c.lock() += 1;
+                }
+            })
+            .await;
 
         assert_eq!(*counter.lock(), 5);
     }
@@ -861,7 +841,11 @@ mod tests {
         let stream = ReactiveRecordStream::from_records(records);
 
         let result: Vec<String> = stream
-            .filter(|r| r.get_int("id").map(|id| id >= 10 && id < 20).unwrap_or(false))
+            .filter(|r| {
+                r.get_int("id")
+                    .map(|id| id >= 10 && id < 20)
+                    .unwrap_or(false)
+            })
             .map(|r| r.get_string("name").unwrap())
             .take(5)
             .collect()
@@ -878,10 +862,7 @@ mod tests {
         // 백그라운드에서 생산
         let handle = tokio::spawn(async move {
             for i in 0..5 {
-                let record = Record::new(
-                    vec!["n".into()],
-                    vec![Value::Integer(i)],
-                );
+                let record = Record::new(vec!["n".into()], vec![Value::Integer(i)]);
                 producer.send(record).await.unwrap();
             }
             // producer drop하면 채널 닫힘

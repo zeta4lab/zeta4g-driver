@@ -17,13 +17,13 @@
 //! This module implements all Bolt protocol request and response messages
 //! for versions 4.0 through 5.0.
 
+pub mod metadata;
 pub mod request;
 pub mod response;
-pub mod metadata;
 
+pub use metadata::*;
 pub use request::*;
 pub use response::*;
-pub use metadata::*;
 
 /// Bolt message tags for request messages.
 pub mod tag {

@@ -264,7 +264,6 @@ impl From<BoltError> for DriverError {
     }
 }
 
-
 // ============================================================================
 // Tests
 // ============================================================================
@@ -308,7 +307,10 @@ mod tests {
         let err = DriverError::authentication("Invalid credentials");
         assert!(!err.is_retryable());
 
-        let err = DriverError::server("Neo.TransientError.General.TemporarilyUnavailable", "Server busy");
+        let err = DriverError::server(
+            "Neo.TransientError.General.TemporarilyUnavailable",
+            "Server busy",
+        );
         assert!(err.is_retryable());
     }
 
@@ -335,26 +337,41 @@ mod tests {
         assert!(err.is_database_error());
         assert!(!err.is_client_error());
 
-        let err = BoltError::new("Neo.TransientError.General.TemporarilyUnavailable", "Server busy");
+        let err = BoltError::new(
+            "Neo.TransientError.General.TemporarilyUnavailable",
+            "Server busy",
+        );
         assert!(err.is_transient_error());
     }
 
     #[test]
     fn test_bolt_error_authentication() {
-        let err = BoltError::new("Neo.ClientError.Security.Unauthorized", "Invalid credentials");
+        let err = BoltError::new(
+            "Neo.ClientError.Security.Unauthorized",
+            "Invalid credentials",
+        );
         assert!(err.is_authentication_error());
 
-        let err = BoltError::new("Neo.ClientError.Security.AuthenticationRateLimit", "Too many attempts");
+        let err = BoltError::new(
+            "Neo.ClientError.Security.AuthenticationRateLimit",
+            "Too many attempts",
+        );
         assert!(err.is_authentication_error());
     }
 
     #[test]
     fn test_bolt_error_to_driver_error() {
-        let bolt_err = BoltError::new("Neo.ClientError.Security.Unauthorized", "Invalid credentials");
+        let bolt_err = BoltError::new(
+            "Neo.ClientError.Security.Unauthorized",
+            "Invalid credentials",
+        );
         let driver_err: DriverError = bolt_err.into();
         assert!(matches!(driver_err, DriverError::Authentication(_)));
 
-        let bolt_err = BoltError::new("Neo.TransientError.General.TemporarilyUnavailable", "Server busy");
+        let bolt_err = BoltError::new(
+            "Neo.TransientError.General.TemporarilyUnavailable",
+            "Server busy",
+        );
         let driver_err: DriverError = bolt_err.into();
         assert!(matches!(driver_err, DriverError::ServiceUnavailable(_)));
 

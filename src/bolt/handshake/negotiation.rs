@@ -292,7 +292,8 @@ mod tests {
 
     #[test]
     fn test_build_client_handshake() {
-        let data = build_client_handshake(&[BoltVersion::V5_0, BoltVersion::V4_4, BoltVersion::V4_3]);
+        let data =
+            build_client_handshake(&[BoltVersion::V5_0, BoltVersion::V4_4, BoltVersion::V4_3]);
 
         // Check magic
         assert_eq!(&data[0..4], &BOLT_MAGIC);

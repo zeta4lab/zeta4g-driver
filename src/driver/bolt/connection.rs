@@ -65,9 +65,9 @@ pub struct BoltConnection {
 impl BoltConnection {
     /// Connect to a Bolt server.
     pub async fn connect(address: &str) -> BoltResult<Self> {
-        let stream = TcpStream::connect(address)
-            .await
-            .map_err(|e| BoltError::Connection(format!("Failed to connect to {}: {}", address, e)))?;
+        let stream = TcpStream::connect(address).await.map_err(|e| {
+            BoltError::Connection(format!("Failed to connect to {}: {}", address, e))
+        })?;
 
         // Enable TCP nodelay for lower latency
         stream.set_nodelay(true).ok();
@@ -102,10 +102,10 @@ impl BoltConnection {
         // where MM=major, mm=minor, RR=range
         for (i, (major, minor)) in SUPPORTED_VERSIONS.iter().enumerate() {
             let offset = 4 + i * 4;
-            handshake_buf[offset] = 0;      // reserved
+            handshake_buf[offset] = 0; // reserved
             handshake_buf[offset + 1] = *major;
             handshake_buf[offset + 2] = *minor;
-            handshake_buf[offset + 3] = 0;  // range (0 for single version)
+            handshake_buf[offset + 3] = 0; // range (0 for single version)
         }
 
         // Send handshake
@@ -133,11 +133,9 @@ impl BoltConnection {
         }
 
         // Convert (major, minor) to BoltVersion
-        let version = BoltVersion::from_bytes(response)
-            .ok_or_else(|| BoltError::Protocol(format!(
-                "Unsupported Bolt version: {}.{}",
-                major, minor
-            )))?;
+        let version = BoltVersion::from_bytes(response).ok_or_else(|| {
+            BoltError::Protocol(format!("Unsupported Bolt version: {}.{}", major, minor))
+        })?;
         self.protocol_version = Some(version);
         self.state = BoltConnectionState::Ready;
 
@@ -197,7 +195,9 @@ impl BoltConnection {
 
             if n == 0 {
                 self.state = BoltConnectionState::Closed;
-                return Err(BoltError::Connection("Connection closed by server".to_string()));
+                return Err(BoltError::Connection(
+                    "Connection closed by server".to_string(),
+                ));
             }
         }
     }
@@ -259,7 +259,10 @@ mod tests {
     #[test]
     fn test_connection_state() {
         assert_ne!(BoltConnectionState::Connected, BoltConnectionState::Ready);
-        assert_eq!(BoltConnectionState::Disconnected, BoltConnectionState::Disconnected);
+        assert_eq!(
+            BoltConnectionState::Disconnected,
+            BoltConnectionState::Disconnected
+        );
     }
 
     #[test]
@@ -271,20 +274,20 @@ mod tests {
 
         for (i, (major, minor)) in SUPPORTED_VERSIONS.iter().enumerate() {
             let offset = 4 + i * 4;
-            buf[offset] = 0;      // reserved
+            buf[offset] = 0; // reserved
             buf[offset + 1] = *major;
             buf[offset + 2] = *minor;
-            buf[offset + 3] = 0;  // range
+            buf[offset + 3] = 0; // range
         }
 
         // Verify magic
         assert_eq!(&buf[0..4], &BOLT_MAGIC);
 
         // Verify first version (5.0)
-        assert_eq!(buf[4], 0);   // reserved
-        assert_eq!(buf[5], 5);   // major
-        assert_eq!(buf[6], 0);   // minor
-        assert_eq!(buf[7], 0);   // range
+        assert_eq!(buf[4], 0); // reserved
+        assert_eq!(buf[5], 5); // major
+        assert_eq!(buf[6], 0); // minor
+        assert_eq!(buf[7], 0); // range
     }
 
     #[test]

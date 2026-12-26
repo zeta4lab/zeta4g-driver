@@ -19,9 +19,7 @@
 use std::collections::HashMap;
 
 use super::tag;
-use crate::bolt::packstream::{
-    PackStreamError, PackStreamStructure, PackStreamValue,
-};
+use crate::bolt::packstream::{PackStreamError, PackStreamStructure, PackStreamValue};
 
 /// All Bolt response messages.
 #[derive(Debug, Clone)]
@@ -164,7 +162,8 @@ impl SuccessMessage {
 
     /// Check if there are more results.
     pub fn has_more(&self) -> bool {
-        self.metadata.get("has_more")
+        self.metadata
+            .get("has_more")
             .and_then(|v| v.as_bool())
             .unwrap_or(false)
     }
@@ -193,17 +192,18 @@ impl SuccessMessage {
     pub fn hello_success(server: &str, connection_id: &str) -> Self {
         let mut msg = Self::new();
         msg.add("server", PackStreamValue::String(server.to_string()));
-        msg.add("connection_id", PackStreamValue::String(connection_id.to_string()));
+        msg.add(
+            "connection_id",
+            PackStreamValue::String(connection_id.to_string()),
+        );
         msg
     }
 
     /// Create a RUN success response.
     pub fn run_success(fields: Vec<String>, qid: Option<i64>) -> Self {
         let mut msg = Self::new();
-        let field_list: Vec<PackStreamValue> = fields
-            .into_iter()
-            .map(PackStreamValue::String)
-            .collect();
+        let field_list: Vec<PackStreamValue> =
+            fields.into_iter().map(PackStreamValue::String).collect();
         msg.add("fields", PackStreamValue::List(field_list));
         if let Some(id) = qid {
             msg.add("qid", PackStreamValue::Integer(id));
@@ -251,7 +251,9 @@ impl SuccessMessage {
     /// Parse from PackStream structure.
     pub fn from_structure(s: &PackStreamStructure) -> Result<Self, PackStreamError> {
         if s.tag != tag::SUCCESS {
-            return Err(PackStreamError::InvalidStructure("Expected SUCCESS tag".to_string()));
+            return Err(PackStreamError::InvalidStructure(
+                "Expected SUCCESS tag".to_string(),
+            ));
         }
 
         let metadata = if !s.fields.is_empty() {
@@ -314,14 +316,18 @@ impl RecordMessage {
     /// Parse from PackStream structure.
     pub fn from_structure(s: &PackStreamStructure) -> Result<Self, PackStreamError> {
         if s.tag != tag::RECORD {
-            return Err(PackStreamError::InvalidStructure("Expected RECORD tag".to_string()));
+            return Err(PackStreamError::InvalidStructure(
+                "Expected RECORD tag".to_string(),
+            ));
         }
 
         let fields = if !s.fields.is_empty() {
             if let PackStreamValue::List(list) = &s.fields[0] {
                 list.clone()
             } else {
-                return Err(PackStreamError::InvalidStructure("RECORD fields must be list".to_string()));
+                return Err(PackStreamError::InvalidStructure(
+                    "RECORD fields must be list".to_string(),
+                ));
             }
         } else {
             Vec::new()
@@ -379,7 +385,10 @@ impl FailureMessage {
 
     /// Create a transaction error.
     pub fn transaction_error(message: &str) -> Self {
-        Self::new("Neo.TransientError.Transaction.TransactionTimedOut", message)
+        Self::new(
+            "Neo.TransientError.Transaction.TransactionTimedOut",
+            message,
+        )
     }
 
     /// Create a general error.
@@ -420,8 +429,14 @@ impl FailureMessage {
     /// Convert to PackStream structure.
     pub fn to_structure(&self) -> PackStreamStructure {
         let mut metadata = HashMap::new();
-        metadata.insert("code".to_string(), PackStreamValue::String(self.code.clone()));
-        metadata.insert("message".to_string(), PackStreamValue::String(self.message.clone()));
+        metadata.insert(
+            "code".to_string(),
+            PackStreamValue::String(self.code.clone()),
+        );
+        metadata.insert(
+            "message".to_string(),
+            PackStreamValue::String(self.message.clone()),
+        );
 
         PackStreamStructure::new(tag::FAILURE, vec![PackStreamValue::Map(metadata)])
     }
@@ -429,21 +444,27 @@ impl FailureMessage {
     /// Parse from PackStream structure.
     pub fn from_structure(s: &PackStreamStructure) -> Result<Self, PackStreamError> {
         if s.tag != tag::FAILURE {
-            return Err(PackStreamError::InvalidStructure("Expected FAILURE tag".to_string()));
+            return Err(PackStreamError::InvalidStructure(
+                "Expected FAILURE tag".to_string(),
+            ));
         }
 
-        let metadata = s.fields.get(0)
-            .and_then(|v| v.as_map())
-            .ok_or_else(|| PackStreamError::InvalidStructure("FAILURE requires metadata map".to_string()))?;
+        let metadata = s.fields.get(0).and_then(|v| v.as_map()).ok_or_else(|| {
+            PackStreamError::InvalidStructure("FAILURE requires metadata map".to_string())
+        })?;
 
-        let code = metadata.get("code")
+        let code = metadata
+            .get("code")
             .and_then(|v| v.as_str())
             .ok_or_else(|| PackStreamError::InvalidStructure("FAILURE requires code".to_string()))?
             .to_string();
 
-        let message = metadata.get("message")
+        let message = metadata
+            .get("message")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| PackStreamError::InvalidStructure("FAILURE requires message".to_string()))?
+            .ok_or_else(|| {
+                PackStreamError::InvalidStructure("FAILURE requires message".to_string())
+            })?
             .to_string();
 
         Ok(Self { code, message })
@@ -464,7 +485,10 @@ mod tests {
     fn test_success_message() {
         let mut msg = SuccessMessage::new();
         msg.add("server", PackStreamValue::String("Neo4j/5.0".to_string()));
-        msg.add("connection_id", PackStreamValue::String("bolt-123".to_string()));
+        msg.add(
+            "connection_id",
+            PackStreamValue::String("bolt-123".to_string()),
+        );
 
         let structure = msg.to_structure();
         assert_eq!(structure.tag, tag::SUCCESS);
@@ -483,10 +507,7 @@ mod tests {
 
     #[test]
     fn test_success_run() {
-        let msg = SuccessMessage::run_success(
-            vec!["name".to_string(), "age".to_string()],
-            Some(1),
-        );
+        let msg = SuccessMessage::run_success(vec!["name".to_string(), "age".to_string()], Some(1));
         let fields = msg.fields().unwrap();
         assert_eq!(fields, vec!["name", "age"]);
         assert_eq!(msg.qid(), Some(1));
@@ -569,17 +590,35 @@ mod tests {
 
     #[test]
     fn test_bolt_response_tags() {
-        assert_eq!(BoltResponse::Success(SuccessMessage::new()).tag(), tag::SUCCESS);
-        assert_eq!(BoltResponse::Record(RecordMessage::empty()).tag(), tag::RECORD);
-        assert_eq!(BoltResponse::Failure(FailureMessage::general_error("")).tag(), tag::FAILURE);
+        assert_eq!(
+            BoltResponse::Success(SuccessMessage::new()).tag(),
+            tag::SUCCESS
+        );
+        assert_eq!(
+            BoltResponse::Record(RecordMessage::empty()).tag(),
+            tag::RECORD
+        );
+        assert_eq!(
+            BoltResponse::Failure(FailureMessage::general_error("")).tag(),
+            tag::FAILURE
+        );
         assert_eq!(BoltResponse::Ignored.tag(), tag::IGNORED);
     }
 
     #[test]
     fn test_bolt_response_names() {
-        assert_eq!(BoltResponse::Success(SuccessMessage::new()).name(), "SUCCESS");
-        assert_eq!(BoltResponse::Record(RecordMessage::empty()).name(), "RECORD");
-        assert_eq!(BoltResponse::Failure(FailureMessage::general_error("")).name(), "FAILURE");
+        assert_eq!(
+            BoltResponse::Success(SuccessMessage::new()).name(),
+            "SUCCESS"
+        );
+        assert_eq!(
+            BoltResponse::Record(RecordMessage::empty()).name(),
+            "RECORD"
+        );
+        assert_eq!(
+            BoltResponse::Failure(FailureMessage::general_error("")).name(),
+            "FAILURE"
+        );
         assert_eq!(BoltResponse::Ignored.name(), "IGNORED");
     }
 

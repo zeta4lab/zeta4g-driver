@@ -193,8 +193,8 @@ impl<'a> PackStreamDecoder<'a> {
 
     fn read_string_data(&mut self, len: usize) -> Result<PackStreamValue, PackStreamError> {
         let bytes = self.read_bytes(len)?;
-        let s = std::str::from_utf8(bytes)
-            .map_err(|e| PackStreamError::InvalidUtf8(e.to_string()))?;
+        let s =
+            std::str::from_utf8(bytes).map_err(|e| PackStreamError::InvalidUtf8(e.to_string()))?;
         Ok(PackStreamValue::String(s.to_string()))
     }
 

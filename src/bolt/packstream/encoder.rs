@@ -445,13 +445,11 @@ mod tests {
 
     #[test]
     fn test_encode_nested() {
-        let value = PackStreamValue::List(vec![
-            PackStreamValue::Map({
-                let mut m = HashMap::new();
-                m.insert("x".to_string(), PackStreamValue::Integer(1));
-                m
-            }),
-        ]);
+        let value = PackStreamValue::List(vec![PackStreamValue::Map({
+            let mut m = HashMap::new();
+            m.insert("x".to_string(), PackStreamValue::Integer(1));
+            m
+        })]);
         let mut enc = PackStreamEncoder::new();
         enc.encode(&value).unwrap();
         // Should not panic

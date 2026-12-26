@@ -92,7 +92,10 @@ impl BoltVersion {
 
     /// Check if this version supports the ROUTE message.
     pub fn supports_route(self) -> bool {
-        matches!(self, BoltVersion::V4_3 | BoltVersion::V4_4 | BoltVersion::V5_0)
+        matches!(
+            self,
+            BoltVersion::V4_3 | BoltVersion::V4_4 | BoltVersion::V5_0
+        )
     }
 
     /// Check if this version uses element IDs (Neo4j 5.x style).

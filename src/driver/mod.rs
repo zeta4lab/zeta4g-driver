@@ -81,27 +81,29 @@
 //! - [`bolt`] - Low-level Bolt client implementation
 
 pub mod bolt;
-pub mod reactive;
-pub mod routing;
 mod driver;
 mod error;
 mod pool;
+pub mod reactive;
 mod record;
+pub mod routing;
 mod session;
 mod transaction;
 mod types;
 
 // Re-exports
 pub use driver::{
-    AuthToken, Driver, DriverConfig, DriverConfigBuilder, DriverMetrics,
-    ServerAddress, ServerInfo, TrustStrategy,
+    AuthToken, Driver, DriverConfig, DriverConfigBuilder, DriverMetrics, ServerAddress, ServerInfo,
+    TrustStrategy,
 };
-pub use error::{DriverError, DriverResult, BoltError};
-pub use pool::{ConnectionPool, ConnectionState, PoolConfig, PoolConfigBuilder, PoolMetrics, PooledConnection};
+pub use error::{BoltError, DriverError, DriverResult};
+pub use pool::{
+    ConnectionPool, ConnectionState, PoolConfig, PoolConfigBuilder, PoolMetrics, PooledConnection,
+};
 pub use record::{Record, RecordStream};
 pub use session::{
-    AccessMode, Bookmark, Counters, InputPosition, Notification, Query,
-    QueryResult, QueryType, ResultSummary, Session, SessionConfig, SessionConfigBuilder,
+    AccessMode, Bookmark, Counters, InputPosition, Notification, Query, QueryResult, QueryType,
+    ResultSummary, Session, SessionConfig, SessionConfigBuilder,
 };
 pub use transaction::{Transaction, TransactionConfig, TransactionState};
 pub use types::{Duration, Node, Path, Point, Relationship, Value};

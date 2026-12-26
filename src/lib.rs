@@ -200,20 +200,13 @@ pub mod driver;
 
 // Re-exports for convenience
 pub use driver::{
-    Driver, DriverConfig, DriverConfigBuilder, AuthToken, TrustStrategy,
-    Session, SessionConfig, SessionConfigBuilder,
-    Transaction, TransactionConfig,
-    Record, Value,
-    DriverError, DriverResult,
-    AccessMode, Bookmark,
-    Query, QueryResult, ResultSummary,
-    ServerAddress, ServerInfo, DriverMetrics,
+    AccessMode, AuthToken, Bookmark, Driver, DriverConfig, DriverConfigBuilder, DriverError,
+    DriverMetrics, DriverResult, Query, QueryResult, Record, ResultSummary, ServerAddress,
+    ServerInfo, Session, SessionConfig, SessionConfigBuilder, Transaction, TransactionConfig,
+    TrustStrategy, Value,
 };
 
-pub use bolt::{
-    BoltError, BoltVersion,
-    PackStreamValue,
-};
+pub use bolt::{BoltError, BoltVersion, PackStreamValue};
 
 /// Config alias for convenience
 pub type Config = DriverConfig;

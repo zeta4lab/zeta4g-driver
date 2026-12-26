@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use super::error::{DriverError, DriverResult};
-use super::types::{Value, Node, Relationship, Path};
+use super::types::{Node, Path, Relationship, Value};
 
 // ============================================================================
 // Record - 단일 레코드
@@ -204,7 +204,10 @@ pub struct RecordStream {
 impl RecordStream {
     /// 새 스트림 생성
     pub fn new(records: Vec<Record>) -> Self {
-        Self { records, current: 0 }
+        Self {
+            records,
+            current: 0,
+        }
     }
 
     /// 빈 스트림 생성
@@ -462,10 +465,16 @@ mod tests {
 
     #[test]
     fn test_record_stream_keys() {
-        let records = vec![Record::new(vec!["name".into(), "age".into()], vec![Value::Null, Value::Null])];
+        let records = vec![Record::new(
+            vec!["name".into(), "age".into()],
+            vec![Value::Null, Value::Null],
+        )];
 
         let stream = RecordStream::new(records);
-        assert_eq!(stream.keys(), Some(["name".to_string(), "age".to_string()].as_slice()));
+        assert_eq!(
+            stream.keys(),
+            Some(["name".to_string(), "age".to_string()].as_slice())
+        );
 
         let empty_stream = RecordStream::empty();
         assert!(empty_stream.keys().is_none());

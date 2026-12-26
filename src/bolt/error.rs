@@ -96,9 +96,7 @@ impl BoltError {
     /// Convert error to a FAILURE message.
     pub fn to_failure(&self) -> FailureMessage {
         match self {
-            BoltError::Authentication(msg) => {
-                FailureMessage::auth_error(msg)
-            }
+            BoltError::Authentication(msg) => FailureMessage::auth_error(msg),
             BoltError::Query(msg) => {
                 // Determine if syntax or semantic error
                 if msg.contains("syntax") || msg.contains("Syntax") {
@@ -107,24 +105,14 @@ impl BoltError {
                     FailureMessage::semantic_error(msg)
                 }
             }
-            BoltError::Transaction(msg) => {
-                FailureMessage::transaction_error(msg)
-            }
+            BoltError::Transaction(msg) => FailureMessage::transaction_error(msg),
             BoltError::InvalidState(msg) => {
-                FailureMessage::new(
-                    "Neo.ClientError.Request.Invalid",
-                    msg,
-                )
+                FailureMessage::new("Neo.ClientError.Request.Invalid", msg)
             }
             BoltError::Timeout => {
-                FailureMessage::new(
-                    BoltErrorCode::TRANSACTION_TIMEOUT,
-                    "Operation timed out",
-                )
+                FailureMessage::new(BoltErrorCode::TRANSACTION_TIMEOUT, "Operation timed out")
             }
-            _ => {
-                FailureMessage::general_error(&self.to_string())
-            }
+            _ => FailureMessage::general_error(&self.to_string()),
         }
     }
 }
@@ -161,7 +149,10 @@ impl From<PackStreamError> for BoltError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandshakeError {
     /// Invalid magic number received
-    InvalidMagic { expected: [u8; 4], received: [u8; 4] },
+    InvalidMagic {
+        expected: [u8; 4],
+        received: [u8; 4],
+    },
 
     /// No compatible protocol version found
     NoCompatibleVersion,
@@ -230,8 +221,7 @@ impl BoltErrorCode {
     pub const TRANSACTION_TIMEOUT: &'static str =
         "Neo.TransientError.Transaction.TransactionTimedOut";
     pub const DEADLOCK_DETECTED: &'static str = "Neo.TransientError.Transaction.DeadlockDetected";
-    pub const DATABASE_UNAVAILABLE: &'static str =
-        "Neo.TransientError.General.DatabaseUnavailable";
+    pub const DATABASE_UNAVAILABLE: &'static str = "Neo.TransientError.General.DatabaseUnavailable";
 }
 
 #[cfg(test)]

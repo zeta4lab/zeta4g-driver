@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use tokio::sync::Semaphore;
 
-use super::bolt::{BoltClient, to_bolt_auth};
+use super::bolt::{to_bolt_auth, BoltClient};
 use super::driver::{AuthToken, ServerAddress};
 use super::error::{DriverError, DriverResult};
 
@@ -519,7 +519,8 @@ impl ConnectionPool {
 
         // 인증
         let bolt_auth = to_bolt_auth(&self.auth);
-        client.hello(Some(bolt_auth))
+        client
+            .hello(Some(bolt_auth))
             .await
             .map_err(|e| DriverError::authentication(format!("Authentication failed: {}", e)))?;
 
@@ -573,9 +574,9 @@ impl ConnectionPool {
         let mut conn = self.acquire().await?;
         // RESET 메시지로 연결 확인
         if let Some(ref mut client) = conn.bolt_client {
-            client.reset()
-                .await
-                .map_err(|e| DriverError::connection(format!("Connection verification failed: {}", e)))?;
+            client.reset().await.map_err(|e| {
+                DriverError::connection(format!("Connection verification failed: {}", e))
+            })?;
         }
         conn.return_to_pool();
         Ok(())
@@ -947,10 +948,8 @@ mod tests {
     #[tokio::test]
     #[ignore] // 실제 Bolt 서버 연결 필요
     async fn test_pool_warmup_custom_count() {
-        let pool = ConnectionPool::new(
-            ServerAddress::new("localhost", 7687),
-            PoolConfig::default(),
-        );
+        let pool =
+            ConnectionPool::new(ServerAddress::new("localhost", 7687), PoolConfig::default());
 
         // 5개 연결 워밍업
         let warmed = pool.warmup(5).await.unwrap();
@@ -973,9 +972,7 @@ mod tests {
         assert!(result.is_none());
 
         // 워밍업 활성화
-        let config_enabled = PoolConfig::builder()
-            .with_warmup_size(2)
-            .build();
+        let config_enabled = PoolConfig::builder().with_warmup_size(2).build();
         let pool_enabled = ConnectionPool::with_auth(
             ServerAddress::new("localhost", 7687),
             config_enabled,
@@ -988,10 +985,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_pool_warmup_closed_pool() {
-        let pool = ConnectionPool::new(
-            ServerAddress::new("localhost", 7687),
-            PoolConfig::default(),
-        );
+        let pool =
+            ConnectionPool::new(ServerAddress::new("localhost", 7687), PoolConfig::default());
 
         // 풀 닫기
         pool.close().await.unwrap();

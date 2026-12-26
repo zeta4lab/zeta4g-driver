@@ -16,13 +16,13 @@
 //!
 //! 드라이버에서 사용하는 타입 정의
 
+use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
-use serde::{Deserialize, Serialize};
-use chrono::{DateTime, NaiveDate, NaiveTime, NaiveDateTime, FixedOffset};
 
 use super::error::{DriverError, DriverResult};
-use crate::bolt::packstream::{PackStreamValue, PackStreamNode, PackStreamRelationship};
+use crate::bolt::packstream::{PackStreamNode, PackStreamRelationship, PackStreamValue};
 
 // ============================================================================
 // Value - 그래프 값
@@ -393,7 +393,10 @@ pub struct Path {
 impl Path {
     /// 새 경로 생성
     pub fn new(nodes: Vec<Node>, relationships: Vec<Relationship>) -> Self {
-        Self { nodes, relationships }
+        Self {
+            nodes,
+            relationships,
+        }
     }
 
     /// 경로 길이 (관계 수)
@@ -419,7 +422,12 @@ impl Path {
 
 impl fmt::Display for Path {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "<Path: {} nodes, {} rels>", self.nodes.len(), self.relationships.len())
+        write!(
+            f,
+            "<Path: {} nodes, {} rels>",
+            self.nodes.len(),
+            self.relationships.len()
+        )
     }
 }
 
@@ -444,12 +452,22 @@ pub struct Point {
 impl Point {
     /// 2D 포인트 생성
     pub fn new_2d(srid: i32, x: f64, y: f64) -> Self {
-        Self { srid, x, y, z: None }
+        Self {
+            srid,
+            x,
+            y,
+            z: None,
+        }
     }
 
     /// 3D 포인트 생성
     pub fn new_3d(srid: i32, x: f64, y: f64, z: f64) -> Self {
-        Self { srid, x, y, z: Some(z) }
+        Self {
+            srid,
+            x,
+            y,
+            z: Some(z),
+        }
     }
 
     /// WGS84 2D 포인트 (경도, 위도)
@@ -481,7 +499,11 @@ impl Point {
 impl fmt::Display for Point {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.z {
-            Some(z) => write!(f, "Point(srid={}, x={}, y={}, z={})", self.srid, self.x, self.y, z),
+            Some(z) => write!(
+                f,
+                "Point(srid={}, x={}, y={}, z={})",
+                self.srid, self.x, self.y, z
+            ),
             None => write!(f, "Point(srid={}, x={}, y={})", self.srid, self.x, self.y),
         }
     }
@@ -557,12 +579,17 @@ impl From<Value> for PackStreamValue {
             Value::String(s) => PackStreamValue::String(s),
             Value::Bytes(b) => PackStreamValue::Bytes(b),
             Value::List(l) => PackStreamValue::List(l.into_iter().map(Into::into).collect()),
-            Value::Map(m) => PackStreamValue::Map(m.into_iter().map(|(k, v)| (k, v.into())).collect()),
+            Value::Map(m) => {
+                PackStreamValue::Map(m.into_iter().map(|(k, v)| (k, v.into())).collect())
+            }
             Value::Node(n) => {
                 let ps_node = PackStreamNode::new(
                     n.id,
                     n.labels,
-                    n.properties.into_iter().map(|(k, v)| (k, v.into())).collect(),
+                    n.properties
+                        .into_iter()
+                        .map(|(k, v)| (k, v.into()))
+                        .collect(),
                 );
                 ps_node.to_value()
             }
@@ -572,7 +599,10 @@ impl From<Value> for PackStreamValue {
                     r.start_node_id,
                     r.end_node_id,
                     r.rel_type,
-                    r.properties.into_iter().map(|(k, v)| (k, v.into())).collect(),
+                    r.properties
+                        .into_iter()
+                        .map(|(k, v)| (k, v.into()))
+                        .collect(),
                 );
                 ps_rel.to_value()
             }
@@ -611,23 +641,36 @@ impl From<PackStreamValue> for Value {
             PackStreamValue::String(s) => Value::String(s),
             PackStreamValue::Bytes(b) => Value::Bytes(b),
             PackStreamValue::List(l) => Value::List(l.into_iter().map(Into::into).collect()),
-            PackStreamValue::Map(m) => Value::Map(m.into_iter().map(|(k, v)| (k, v.into())).collect()),
+            PackStreamValue::Map(m) => {
+                Value::Map(m.into_iter().map(|(k, v)| (k, v.into())).collect())
+            }
             PackStreamValue::Structure(s) => {
                 // Try to parse as Node or Relationship
-                if let Ok(node) = PackStreamNode::from_value(&PackStreamValue::Structure(s.clone())) {
+                if let Ok(node) = PackStreamNode::from_value(&PackStreamValue::Structure(s.clone()))
+                {
                     Value::Node(Node {
                         id: node.id,
                         labels: node.labels,
-                        properties: node.properties.into_iter().map(|(k, v)| (k, v.into())).collect(),
+                        properties: node
+                            .properties
+                            .into_iter()
+                            .map(|(k, v)| (k, v.into()))
+                            .collect(),
                         element_id: node.element_id,
                     })
-                } else if let Ok(rel) = PackStreamRelationship::from_value(&PackStreamValue::Structure(s.clone())) {
+                } else if let Ok(rel) =
+                    PackStreamRelationship::from_value(&PackStreamValue::Structure(s.clone()))
+                {
                     Value::Relationship(Relationship {
                         id: rel.id,
                         start_node_id: rel.start_node_id,
                         end_node_id: rel.end_node_id,
                         rel_type: rel.rel_type,
-                        properties: rel.properties.into_iter().map(|(k, v)| (k, v.into())).collect(),
+                        properties: rel
+                            .properties
+                            .into_iter()
+                            .map(|(k, v)| (k, v.into()))
+                            .collect(),
                         element_id: rel.element_id,
                         start_node_element_id: rel.start_node_element_id,
                         end_node_element_id: rel.end_node_element_id,

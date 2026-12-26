@@ -88,7 +88,9 @@ impl fmt::Display for PackStreamError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PackStreamError::UnexpectedEof => write!(f, "Unexpected end of PackStream data"),
-            PackStreamError::UnknownMarker(m) => write!(f, "Unknown PackStream marker: 0x{:02X}", m),
+            PackStreamError::UnknownMarker(m) => {
+                write!(f, "Unknown PackStream marker: 0x{:02X}", m)
+            }
             PackStreamError::InvalidUtf8(e) => write!(f, "Invalid UTF-8 in string: {}", e),
             PackStreamError::InvalidMapKey => write!(f, "Map keys must be strings"),
             PackStreamError::ValueTooLarge(t, s) => write!(f, "{} too large: {} bytes", t, s),
@@ -124,7 +126,19 @@ mod tests {
 
     #[test]
     fn test_roundtrip_int() {
-        for v in [0i64, 1, -1, 127, -16, 128, -128, 1000, -1000, i64::MAX, i64::MIN] {
+        for v in [
+            0i64,
+            1,
+            -1,
+            127,
+            -16,
+            128,
+            -128,
+            1000,
+            -1000,
+            i64::MAX,
+            i64::MIN,
+        ] {
             let value = PackStreamValue::Integer(v);
             let bytes = encode(&value).unwrap();
             let decoded = decode(&bytes).unwrap();
@@ -144,7 +158,14 @@ mod tests {
 
     #[test]
     fn test_roundtrip_string() {
-        for s in ["", "a", "hello", "hello world", &"x".repeat(100), &"y".repeat(1000)] {
+        for s in [
+            "",
+            "a",
+            "hello",
+            "hello world",
+            &"x".repeat(100),
+            &"y".repeat(1000),
+        ] {
             let value = PackStreamValue::String(s.to_string());
             let bytes = encode(&value).unwrap();
             let decoded = decode(&bytes).unwrap();
@@ -199,11 +220,14 @@ mod tests {
 
     #[test]
     fn test_roundtrip_structure() {
-        let s = PackStreamStructure::new(0x4E, vec![
-            PackStreamValue::Integer(1),
-            PackStreamValue::List(vec![PackStreamValue::String("Person".into())]),
-            PackStreamValue::Map(HashMap::new()),
-        ]);
+        let s = PackStreamStructure::new(
+            0x4E,
+            vec![
+                PackStreamValue::Integer(1),
+                PackStreamValue::List(vec![PackStreamValue::String("Person".into())]),
+                PackStreamValue::Map(HashMap::new()),
+            ],
+        );
         let value = PackStreamValue::Structure(s);
         let bytes = encode(&value).unwrap();
         let decoded = decode(&bytes).unwrap();

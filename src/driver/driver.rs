@@ -16,9 +16,9 @@
 //!
 //! 드라이버 인스턴스 및 설정
 
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
-use std::fmt;
 
 use parking_lot::RwLock;
 
@@ -128,9 +128,7 @@ pub enum TrustStrategy {
     /// 모든 인증서 신뢰 (개발용)
     TrustAllCertificates,
     /// 특정 인증서만 신뢰
-    TrustCustomCas {
-        certificates: Vec<Vec<u8>>,
-    },
+    TrustCustomCas { certificates: Vec<Vec<u8>> },
 }
 
 // ============================================================================
@@ -390,11 +388,7 @@ impl Driver {
     /// 세션 생성
     pub fn session(&self, config: SessionConfig) -> DriverResult<Session> {
         self.ensure_open()?;
-        Session::new(
-            Arc::new(self.config.clone()),
-            self.pool.clone(),
-            config,
-        )
+        Session::new(Arc::new(self.config.clone()), self.pool.clone(), config)
     }
 
     /// 기본 설정으로 세션 생성
@@ -522,7 +516,12 @@ mod tests {
         let auth = AuthToken::basic("zeta4g", "password");
         assert_eq!(auth.scheme(), "basic");
 
-        if let AuthToken::Basic { username, password, realm } = auth {
+        if let AuthToken::Basic {
+            username,
+            password,
+            realm,
+        } = auth
+        {
             assert_eq!(username, "zeta4g");
             assert_eq!(password, "password");
             assert!(realm.is_none());
@@ -588,8 +587,8 @@ mod tests {
 
     #[test]
     fn test_driver_config() {
-        let config = DriverConfig::new("bolt://localhost:7687", AuthToken::basic("zeta4g", "test"))
-            .unwrap();
+        let config =
+            DriverConfig::new("bolt://localhost:7687", AuthToken::basic("zeta4g", "test")).unwrap();
 
         assert_eq!(config.address.host, "localhost");
         assert_eq!(config.address.port, 7687);

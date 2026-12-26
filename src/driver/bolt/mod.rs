@@ -38,14 +38,13 @@ pub use client::{BoltClient, RoutingInfo};
 pub use connection::BoltConnection;
 
 // Re-export server bolt types for convenience
-pub use crate::bolt::{
-    BoltError, BoltRequest, BoltResponse, BoltResult, BoltVersion,
-    HelloMessage, RunMessage, PullMessage, DiscardMessage, BeginMessage, RouteMessage,
-    SuccessMessage, RecordMessage, FailureMessage,
-    PackStreamValue, PackStreamNode, PackStreamRelationship,
-    handshake::BOLT_MAGIC,
-};
 pub use crate::bolt::message::AuthToken as BoltAuthToken;
+pub use crate::bolt::{
+    handshake::BOLT_MAGIC, BeginMessage, BoltError, BoltRequest, BoltResponse, BoltResult,
+    BoltVersion, DiscardMessage, FailureMessage, HelloMessage, PackStreamNode,
+    PackStreamRelationship, PackStreamValue, PullMessage, RecordMessage, RouteMessage, RunMessage,
+    SuccessMessage,
+};
 
 use super::driver::AuthToken;
 
@@ -54,17 +53,21 @@ pub const CLIENT_USER_AGENT: &str = "Zeta4G-Driver/1.17.0";
 
 /// Supported Bolt versions (highest first)
 pub const SUPPORTED_VERSIONS: [(u8, u8); 4] = [
-    (5, 0),  // Bolt 5.0
-    (4, 4),  // Bolt 4.4
-    (4, 3),  // Bolt 4.3
-    (4, 0),  // Bolt 4.0
+    (5, 0), // Bolt 5.0
+    (4, 4), // Bolt 4.4
+    (4, 3), // Bolt 4.3
+    (4, 0), // Bolt 4.0
 ];
 
 /// Convert driver AuthToken to Bolt AuthToken
 pub fn to_bolt_auth(auth: &AuthToken) -> BoltAuthToken {
     match auth {
         AuthToken::None => BoltAuthToken::none(),
-        AuthToken::Basic { username, password, realm } => {
+        AuthToken::Basic {
+            username,
+            password,
+            realm,
+        } => {
             let mut token = BoltAuthToken::basic(username, password);
             if let Some(r) = realm {
                 token.realm = Some(r.clone());
@@ -85,7 +88,13 @@ pub fn to_bolt_auth(auth: &AuthToken) -> BoltAuthToken {
             realm: None,
             parameters: std::collections::HashMap::new(),
         },
-        AuthToken::Custom { principal, credentials, realm, scheme, parameters } => {
+        AuthToken::Custom {
+            principal,
+            credentials,
+            realm,
+            scheme,
+            parameters,
+        } => {
             let mut params = std::collections::HashMap::new();
             if let Some(p) = parameters {
                 for (k, v) in p {
