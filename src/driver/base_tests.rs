@@ -203,3 +203,22 @@ async fn rejects_wrong_credentials() -> DriverResult<()> {
     assert_eq!(driver.metrics().pool_size, 0);
     driver.close().await
 }
+
+#[tokio::test]
+#[ignore = "requires a short-lived Bolt credential for the isolated plaintext Base"]
+async fn bearer_query() -> DriverResult<()> {
+    let path =
+        env::var("Z4G_TEST_BOLT_CREDENTIAL_FILE").expect("set Z4G_TEST_BOLT_CREDENTIAL_FILE");
+    let envelope: serde_json::Value = serde_json::from_slice(&fs::read(path)?)
+        .map_err(|_| DriverError::configuration("Invalid test credential envelope"))?;
+    assert!(envelope["audience"] == "bolt");
+    let token = envelope["access_token"]
+        .as_str()
+        .expect("missing access token");
+    let driver = Driver::new(&format!("bolt://{}", address()), AuthToken::bearer(token))?;
+    let session = driver.default_session()?;
+    let row = session.run("RETURN 42 AS n", None).await?.single()?;
+    assert_eq!(row.get_int("n")?, 42);
+    session.close().await?;
+    driver.close().await
+}
