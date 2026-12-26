@@ -97,7 +97,7 @@ impl RoutingDriver {
             connection_timeout: Duration::from_secs(30),
             max_transaction_retry_time: Duration::from_secs(30),
             keep_alive: true,
-            user_agent: format!("Zeta4G/{}", env!("CARGO_PKG_VERSION")),
+            user_agent: super::super::bolt::CLIENT_USER_AGENT.to_owned(),
             fetch_size: 1000,
         };
 
@@ -152,19 +152,11 @@ impl RoutingDriver {
 
     /// 드라이버 종료
     pub async fn close(&self) -> DriverResult<()> {
-        let mut open = self.open.write();
-        if !*open {
-            return Ok(());
-        }
-
-        *open = false;
-
-        // 모든 풀 닫기
-        let pools = self.pools.read();
-        for pool in pools.values() {
+        *self.open.write() = false;
+        let pools = std::mem::take(&mut *self.pools.write());
+        for pool in pools.into_values() {
             pool.close().await?;
         }
-
         Ok(())
     }
 
@@ -315,35 +307,22 @@ impl RoutingDriver {
         database: &str,
         config: &DriverConfig,
     ) -> DriverResult<super::super::bolt::RoutingInfo> {
-        use super::super::bolt::{to_bolt_auth, BoltClient};
-
         for router in routers {
-            let addr = router.to_socket_addr();
-
-            // 연결 시도
-            let client_result =
-                tokio::time::timeout(config.connection_timeout, BoltClient::connect(&addr)).await;
-
-            let mut client = match client_result {
-                Ok(Ok(c)) => c,
-                _ => continue, // 다음 라우터 시도
+            // Discovery must use the same credentials and TLS policy as sessions.
+            let options = PoolConfig {
+                max_size: 1,
+                connection_timeout: config.connection_timeout,
+                ..Default::default()
             };
-
-            // 인증
-            let bolt_auth = to_bolt_auth(&config.auth);
-            if client.hello(Some(bolt_auth)).await.is_err() {
+            let pool = ConnectionPool::for_driver(router.clone(), options, config)?;
+            let Ok(mut conn) = pool.acquire().await else {
                 continue;
-            }
-
-            // ROUTE 메시지 전송
-            match client.route(Some(database), vec![]).await {
-                Ok(info) => {
-                    let _ = client.close().await;
+            };
+            if let Some(client) = conn.bolt_client_mut() {
+                let result = client.route(Some(database), vec![]).await;
+                let _ = client.close().await;
+                if let Ok(info) = result {
                     return Ok(info);
-                }
-                Err(_) => {
-                    let _ = client.close().await;
-                    continue;
                 }
             }
         }
@@ -400,7 +379,11 @@ impl RoutingDriver {
             validation_timeout: Duration::from_secs(5),
         };
 
-        let pool = Arc::new(ConnectionPool::new(address.clone(), pool_config));
+        let pool = Arc::new(ConnectionPool::for_driver(
+            address.clone(),
+            pool_config,
+            &self.config,
+        )?);
         pools.insert(address.clone(), pool.clone());
 
         Ok(pool)

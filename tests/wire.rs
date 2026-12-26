@@ -285,3 +285,53 @@ async fn modern_hello_must_succeed_before_any_credentials_are_sent() {
         .unwrap();
     }
 }
+
+#[test]
+fn debug_output_omits_authentication_data() {
+    let config = DriverConfig::new(
+        "bolt://localhost",
+        AuthToken::basic("private-user", "sentinel"),
+    )
+    .unwrap();
+    let token = zeta4g_driver::driver::bolt::to_bolt_auth(&config.auth);
+    let text = format!("{config:?} {token:?}");
+    assert!(!text.contains("sentinel"));
+    assert!(!text.contains("private-user"));
+}
+
+#[tokio::test]
+async fn login_timeout_releases_the_only_pool_slot() {
+    let server = listener().await;
+    let config = DriverConfig::builder(
+        &format!("bolt://{}", server.local_addr().unwrap()),
+        AuthToken::none(),
+    )
+    .unwrap()
+    .with_max_connection_pool_size(1)
+    .with_connection_timeout(Duration::from_millis(150))
+    .build();
+    let driver = Driver::with_config(config).unwrap();
+    let peer = async {
+        for _ in 0..2 {
+            let (mut peer, _) = server.accept().await.unwrap();
+            peer.read_exact(&mut [0; 20]).await.unwrap();
+            peer.write_all(&[0, 0, 0, 5]).await.unwrap();
+            request(&mut peer, 1).await;
+            assert_eq!(peer.read(&mut [0; 1]).await.unwrap(), 0);
+        }
+    };
+    let client = async {
+        for _ in 0..2 {
+            assert!(matches!(
+                driver.verify_connectivity().await,
+                Err(DriverError::Timeout(_))
+            ));
+            assert_eq!(driver.metrics().pool_size, 0);
+        }
+    };
+    timeout(Duration::from_secs(4), async {
+        tokio::join!(peer, client);
+    })
+    .await
+    .unwrap();
+}

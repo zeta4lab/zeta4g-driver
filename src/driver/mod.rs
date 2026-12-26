@@ -80,6 +80,8 @@
 //! - [`reactive`] - Reactive stream support using tokio-stream
 //! - [`bolt`] - Low-level Bolt client implementation
 
+#[cfg(test)]
+mod base_tests;
 pub mod bolt;
 mod driver;
 mod error;

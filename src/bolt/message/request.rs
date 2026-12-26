@@ -51,7 +51,7 @@ impl AccessMode {
 }
 
 /// Authentication token for HELLO (through 5.0) or LOGON (5.1+).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AuthToken {
     /// Authentication scheme (e.g., "basic", "bearer")
     pub scheme: String,
@@ -63,6 +63,14 @@ pub struct AuthToken {
     pub realm: Option<String>,
     /// Additional parameters
     pub parameters: HashMap<String, PackStreamValue>,
+}
+
+impl std::fmt::Debug for AuthToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthToken")
+            .field("scheme", &self.scheme)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AuthToken {

@@ -214,7 +214,14 @@ impl BoltClient {
     ///
     /// This performs TCP connection and handshake, but not authentication.
     pub async fn connect(address: &str) -> BoltResult<Self> {
-        let mut connection = BoltConnection::connect(address).await?;
+        Self::connect_transport(address, None).await
+    }
+
+    pub(crate) async fn connect_transport(
+        address: &str,
+        tls: Option<(&tokio_rustls::TlsConnector, &str)>,
+    ) -> BoltResult<Self> {
+        let mut connection = BoltConnection::connect_transport(address, tls).await?;
         connection.handshake().await?;
 
         Ok(Self::negotiated(connection))
@@ -599,6 +606,30 @@ impl std::fmt::Debug for BoltClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires disposable Base with plaintext on loopback"]
+    async fn base_exact_versions() -> BoltResult<()> {
+        use crate::driver::{base_tests, bolt::to_bolt_auth};
+        let addr = base_tests::address().to_socket_addr();
+        for v in BoltVersion::ALL {
+            let mut conn = BoltConnection::connect(&addr).await?;
+            let selected = conn
+                .handshake_with([v.to_bytes(), [0; 4], [0; 4], [0; 4]])
+                .await?;
+            assert_eq!(selected, v);
+            let mut client = BoltClient::negotiated(conn);
+            client
+                .hello(Some(to_bolt_auth(&base_tests::auth())))
+                .await?;
+            let params = HashMap::from([("n".into(), PackStreamValue::Integer(42))]);
+            let row = client.run("RETURN $n AS n", params, None).await?;
+            assert_eq!(row.keys, ["n"]);
+            assert_eq!(row.records, [vec![PackStreamValue::Integer(42)]]);
+            client.close().await?;
+        }
+        Ok(())
+    }
 
     #[test]
     fn test_client_state() {

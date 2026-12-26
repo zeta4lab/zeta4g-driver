@@ -17,8 +17,9 @@
 //! Handles TCP connection, handshake, and message framing.
 
 use bytes::BytesMut;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio_rustls::{rustls::pki_types::ServerName, TlsConnector};
 use tokio_util::codec::{Decoder, Encoder};
 
 use crate::bolt::codec::BoltResponseCodec;
@@ -42,12 +43,15 @@ pub enum BoltConnectionState {
     Closed,
 }
 
+trait BoltStream: AsyncRead + AsyncWrite + Unpin + Send + Sync {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send + Sync> BoltStream for T {}
+
 /// Client-side Bolt connection.
 ///
 /// Manages TCP connection, performs handshake, and handles message framing.
 pub struct BoltConnection {
-    /// TCP stream
-    stream: TcpStream,
+    /// All Bolt I/O goes through the same plaintext or verified TLS stream.
+    stream: Box<dyn BoltStream>,
     /// Response codec (decodes responses, encodes requests)
     codec: BoltResponseCodec,
     /// Read buffer
@@ -63,14 +67,34 @@ pub struct BoltConnection {
 }
 
 impl BoltConnection {
-    /// Connect to a Bolt server.
+    /// Connect over plaintext TCP to a host:port. For TLS use [`crate::Driver`].
     pub async fn connect(address: &str) -> BoltResult<Self> {
+        Self::connect_transport(address, None).await
+    }
+
+    pub(super) async fn connect_transport(
+        address: &str,
+        tls: Option<(&TlsConnector, &str)>,
+    ) -> BoltResult<Self> {
         let stream = TcpStream::connect(address).await.map_err(|e| {
             BoltError::Connection(format!("Failed to connect to {}: {}", address, e))
         })?;
 
         // Enable TCP nodelay for lower latency
         stream.set_nodelay(true).ok();
+        let stream: Box<dyn BoltStream> = match tls {
+            None => Box::new(stream),
+            Some((connector, host)) => {
+                // Verify against the URI host, never its resolved address.
+                let name = ServerName::try_from(host.to_owned())
+                    .map_err(|_| BoltError::Connection("Invalid TLS server name".into()))?;
+                let tls_stream = connector
+                    .connect(name, stream)
+                    .await
+                    .map_err(|e| BoltError::Connection(format!("TLS handshake failed: {e}")))?;
+                Box::new(tls_stream)
+            }
+        };
 
         Ok(Self {
             stream,

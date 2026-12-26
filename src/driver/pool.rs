@@ -22,10 +22,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::timeout;
+use tokio_rustls::TlsConnector;
 
-use super::bolt::{to_bolt_auth, BoltClient};
-use super::driver::{AuthToken, ServerAddress};
+use super::bolt::{client::BoltClientState, tls, to_bolt_auth, BoltClient, CLIENT_USER_AGENT};
+use super::driver::{AuthToken, DriverConfig, ServerAddress, ServerInfo};
 use super::error::{DriverError, DriverResult};
 
 // ============================================================================
@@ -211,7 +213,8 @@ pub struct PooledConnection {
     /// 상태
     state: ConnectionState,
     /// 연결 풀 참조
-    pool: Option<Arc<ConnectionPool>>,
+    pool: Option<Arc<PoolState>>,
+    permit: Option<OwnedSemaphorePermit>,
     /// Bolt 클라이언트 (실제 연결)
     pub(crate) bolt_client: Option<BoltClient>,
 }
@@ -227,22 +230,16 @@ impl PooledConnection {
             last_used: now,
             state: ConnectionState::Connected,
             pool: None,
+            permit: None,
             bolt_client: None,
         }
     }
 
     /// Bolt 클라이언트와 함께 연결 생성
     pub(crate) fn with_bolt_client(id: u64, address: ServerAddress, client: BoltClient) -> Self {
-        let now = Instant::now();
-        Self {
-            id,
-            address,
-            created_at: now,
-            last_used: now,
-            state: ConnectionState::Connected,
-            pool: None,
-            bolt_client: Some(client),
-        }
+        let mut connection = Self::new(id, address);
+        connection.bolt_client = Some(client);
+        connection
     }
 
     /// Bolt 클라이언트 참조 (가변)
@@ -332,16 +329,30 @@ impl PooledConnection {
         Ok(())
     }
 
-    /// 풀 설정
+    /// Acquired connections already know their pool. Never move an
+    /// authenticated connection into a pool with different credentials.
     pub fn set_pool(&mut self, pool: Arc<ConnectionPool>) {
-        self.pool = Some(pool);
+        if self.pool.is_none() {
+            self.pool = Some(pool.state.clone());
+        }
     }
 
-    /// 풀로 반환
+    /// Return a clean connection, releasing its slot only after enqueueing.
     pub fn return_to_pool(mut self) {
-        if let Some(pool) = self.pool.take() {
+        let Some(pool) = self.pool.take() else { return };
+        let _permit = self.permit.take();
+        let mut idle = pool.idle.lock();
+        pool.in_use.fetch_sub(1, Ordering::Relaxed);
+        if !pool.slots.is_closed()
+            && self.state == ConnectionState::InUse
+            && self
+                .bolt_client()
+                .is_some_and(|client| client.state() == BoltClientState::Ready)
+        {
             self.mark_idle();
-            pool.return_connection(self);
+            idle.push_back(self);
+        } else {
+            pool.closed.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
@@ -359,10 +370,10 @@ impl std::fmt::Debug for PooledConnection {
 
 impl Drop for PooledConnection {
     fn drop(&mut self) {
-        // 풀로 반환되지 않은 연결은 닫음
-        if self.pool.is_some() && self.state != ConnectionState::Closed {
-            // 비동기 닫기가 불가능하므로 상태만 변경
-            self.mark_closed();
+        // Cancellation, errors and unfinished transactions discard the socket.
+        if let Some(pool) = self.pool.take() {
+            pool.in_use.fetch_sub(1, Ordering::Relaxed);
+            pool.closed.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
@@ -394,190 +405,187 @@ pub struct PoolMetrics {
 // ConnectionPool - 연결 풀
 // ============================================================================
 
+// Only checked-out connections retain this state. Idle entries cannot
+// form a cycle with their queue.
+struct PoolState {
+    idle: Mutex<VecDeque<PooledConnection>>,
+    slots: Arc<Semaphore>,
+    in_use: AtomicUsize,
+    closed: AtomicU64,
+}
+
 /// 연결 풀
 pub struct ConnectionPool {
-    /// 서버 주소
     address: ServerAddress,
-    /// 풀 설정
     config: PoolConfig,
-    /// 인증 토큰
     auth: AuthToken,
-    /// 유휴 연결들
-    idle_connections: Mutex<VecDeque<PooledConnection>>,
-    /// 세마포어 (연결 수 제한)
-    semaphore: Arc<Semaphore>,
-    /// 현재 크기
-    size: AtomicUsize,
-    /// 사용 중인 연결 수
-    in_use: AtomicUsize,
-    /// 총 생성 횟수
+    tls: Option<TlsConnector>,
+    user_agent: String,
+    acquisition_timeout: Duration,
+    server_info: Mutex<ServerInfo>,
+    state: Arc<PoolState>,
     total_created: AtomicU64,
-    /// 총 획득 횟수
     total_acquisitions: AtomicU64,
-    /// 총 닫힌 횟수
-    total_closed: AtomicU64,
-    /// 다음 연결 ID
-    next_id: AtomicU64,
-    /// 열린 상태
-    open: parking_lot::RwLock<bool>,
+    total_timeouts: AtomicU64,
 }
 
 impl ConnectionPool {
-    /// 새 연결 풀 생성
+    /// Create a plaintext pool without authentication.
     pub fn new(address: ServerAddress, config: PoolConfig) -> Self {
         Self::with_auth(address, config, AuthToken::None)
     }
 
-    /// 인증 토큰과 함께 연결 풀 생성
+    /// Create a plaintext pool. For TLS use [`crate::Driver::with_config`].
     pub fn with_auth(address: ServerAddress, config: PoolConfig, auth: AuthToken) -> Self {
-        let semaphore = Arc::new(Semaphore::new(config.max_size));
-
         Self {
+            state: Arc::new(PoolState {
+                idle: Mutex::new(VecDeque::new()),
+                slots: Arc::new(Semaphore::new(config.max_size)),
+                in_use: AtomicUsize::new(0),
+                closed: AtomicU64::new(0),
+            }),
+            server_info: Mutex::new(ServerInfo {
+                address: address.clone(),
+                agent: String::new(),
+                protocol_version: String::new(),
+            }),
+            acquisition_timeout: config.connection_timeout,
             address,
             config,
             auth,
-            idle_connections: Mutex::new(VecDeque::new()),
-            semaphore,
-            size: AtomicUsize::new(0),
-            in_use: AtomicUsize::new(0),
+            tls: None,
+            user_agent: CLIENT_USER_AGENT.into(),
             total_created: AtomicU64::new(0),
             total_acquisitions: AtomicU64::new(0),
-            total_closed: AtomicU64::new(0),
-            next_id: AtomicU64::new(1),
-            open: parking_lot::RwLock::new(true),
+            total_timeouts: AtomicU64::new(0),
         }
     }
 
-    /// 연결 획득
+    pub(crate) fn for_driver(
+        address: ServerAddress,
+        config: PoolConfig,
+        driver: &DriverConfig,
+    ) -> DriverResult<Self> {
+        if !(1..=Semaphore::MAX_PERMITS).contains(&config.max_size) {
+            return Err(DriverError::configuration("Invalid connection pool size"));
+        }
+        let mut pool = Self::with_auth(address, config, driver.auth.clone());
+        pool.tls = tls::connector(driver.encrypted, &driver.trust_strategy)?;
+        pool.user_agent.clone_from(&driver.user_agent);
+        pool.acquisition_timeout = driver.connection_acquisition_timeout;
+        Ok(pool)
+    }
+
+    pub(crate) fn server_info(&self) -> ServerInfo {
+        self.server_info.lock().clone()
+    }
+
+    /// Wait for a slot, then reuse an idle connection or open a new one.
     pub async fn acquire(&self) -> DriverResult<PooledConnection> {
-        if !*self.open.read() {
-            return Err(DriverError::pool("Pool is closed"));
-        }
-
-        // 먼저 유휴 연결 확인
-        if let Some(conn) = self.get_idle_connection() {
-            self.total_acquisitions.fetch_add(1, Ordering::Relaxed);
-            self.in_use.fetch_add(1, Ordering::Relaxed);
-            return Ok(conn);
-        }
-
-        // 세마포어 획득 (타임아웃)
-        let permit = tokio::time::timeout(
-            self.config.connection_timeout,
-            self.semaphore.clone().acquire_owned(),
+        let permit = timeout(
+            self.acquisition_timeout,
+            self.state.slots.clone().acquire_owned(),
         )
         .await
-        .map_err(|_| DriverError::timeout("Connection acquisition timeout"))?
-        .map_err(|_| DriverError::pool("Pool semaphore closed"))?;
-
-        // 다시 유휴 연결 확인
-        if let Some(conn) = self.get_idle_connection() {
-            drop(permit);
-            self.total_acquisitions.fetch_add(1, Ordering::Relaxed);
-            self.in_use.fetch_add(1, Ordering::Relaxed);
-            return Ok(conn);
-        }
-
-        // 새 연결 생성
-        let conn = self.create_connection().await?;
-        drop(permit);
-
+        .map_err(|_| self.timed_out("Connection acquisition timeout"))?
+        .map_err(|_| DriverError::pool("Pool is closed"))?;
+        let (conn, _) = self.checkout(permit).await?;
         self.total_acquisitions.fetch_add(1, Ordering::Relaxed);
-        self.in_use.fetch_add(1, Ordering::Relaxed);
-
         Ok(conn)
     }
 
-    /// 유휴 연결 가져오기
-    fn get_idle_connection(&self) -> Option<PooledConnection> {
-        let mut idle = self.idle_connections.lock();
+    fn timed_out(&self, message: &str) -> DriverError {
+        self.total_timeouts.fetch_add(1, Ordering::Relaxed);
+        DriverError::timeout(message)
+    }
 
-        while let Some(mut conn) = idle.pop_front() {
-            if conn.is_valid(&self.config) {
-                conn.mark_in_use();
-                return Some(conn);
-            } else {
-                // 유효하지 않은 연결 닫기
-                conn.mark_closed();
-                self.size.fetch_sub(1, Ordering::Relaxed);
-                self.total_closed.fetch_add(1, Ordering::Relaxed);
+    async fn checkout(
+        &self,
+        permit: OwnedSemaphorePermit,
+    ) -> DriverResult<(PooledConnection, bool)> {
+        let (mut conn, created) = match self.get_idle_connection() {
+            Some(conn) => (conn, false),
+            None => {
+                let conn = timeout(self.config.connection_timeout, self.create_connection())
+                    .await
+                    .map_err(|_| self.timed_out("Connection or login timeout"))??;
+                (conn, true)
             }
+        };
+        if self.state.slots.is_closed() {
+            self.state.closed.fetch_add(1, Ordering::Relaxed);
+            return Err(DriverError::pool("Pool is closed"));
         }
+        conn.mark_in_use();
+        conn.pool = Some(self.state.clone());
+        conn.permit = Some(permit);
+        self.state.in_use.fetch_add(1, Ordering::Relaxed);
+        Ok((conn, created))
+    }
 
+    fn get_idle_connection(&self) -> Option<PooledConnection> {
+        let mut idle = self.state.idle.lock();
+        while let Some(conn) = idle.pop_front() {
+            if conn.is_valid(&self.config) {
+                return Some(conn);
+            }
+            self.state.closed.fetch_add(1, Ordering::Relaxed);
+        }
         None
     }
 
-    /// 새 연결 생성
     async fn create_connection(&self) -> DriverResult<PooledConnection> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let address_str = self.address.to_socket_addr();
-
-        // 실제 Bolt 연결 생성
-        let mut client = BoltClient::connect(&address_str)
-            .await
-            .map_err(|e| DriverError::connection(format!("Failed to connect: {}", e)))?;
-
-        // 인증
-        let bolt_auth = to_bolt_auth(&self.auth);
+        let tls = self
+            .tls
+            .as_ref()
+            .map(|connector| (connector, self.address.host.as_str()));
+        let mut client = BoltClient::connect_transport(&self.address.to_socket_addr(), tls).await?;
         client
-            .hello(Some(bolt_auth))
-            .await
-            .map_err(|e| DriverError::authentication(format!("Authentication failed: {}", e)))?;
-
-        // PooledConnection 생성
-        let mut conn = PooledConnection::with_bolt_client(id, self.address.clone(), client);
-        conn.mark_in_use();
-        self.size.fetch_add(1, Ordering::Relaxed);
-        self.total_created.fetch_add(1, Ordering::Relaxed);
-
-        Ok(conn)
+            .hello_with_agent(to_bolt_auth(&self.auth), &self.user_agent)
+            .await?;
+        *self.server_info.lock() = ServerInfo {
+            address: self.address.clone(),
+            agent: client.server_agent().unwrap_or_default().to_owned(),
+            protocol_version: client
+                .protocol_version()
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+        };
+        let id = self.total_created.fetch_add(1, Ordering::Relaxed) + 1;
+        Ok(PooledConnection::with_bolt_client(
+            id,
+            self.address.clone(),
+            client,
+        ))
     }
 
-    /// 연결 반환
-    pub fn return_connection(&self, mut conn: PooledConnection) {
-        if !*self.open.read() {
-            conn.mark_closed();
-            self.size.fetch_sub(1, Ordering::Relaxed);
-            self.total_closed.fetch_add(1, Ordering::Relaxed);
-            return;
-        }
-
-        self.in_use.fetch_sub(1, Ordering::Relaxed);
-
-        if conn.is_valid(&self.config) {
-            conn.mark_idle();
-            let mut idle = self.idle_connections.lock();
-            idle.push_back(conn);
-        } else {
-            conn.mark_closed();
-            self.size.fetch_sub(1, Ordering::Relaxed);
-            self.total_closed.fetch_add(1, Ordering::Relaxed);
-        }
+    /// Return the connection to its originating pool.
+    pub fn return_connection(&self, conn: PooledConnection) {
+        conn.return_to_pool();
     }
 
-    /// 풀 닫기
+    /// Stop accepting borrowers and close idle sockets.
     pub async fn close(&self) -> DriverResult<()> {
-        *self.open.write() = false;
-
-        let mut idle = self.idle_connections.lock();
-        while let Some(mut conn) = idle.pop_front() {
+        self.state.slots.close();
+        let idle = std::mem::take(&mut *self.state.idle.lock());
+        self.state
+            .closed
+            .fetch_add(idle.len() as u64, Ordering::Relaxed);
+        for mut conn in idle {
             conn.close().await?;
-            self.size.fetch_sub(1, Ordering::Relaxed);
-            self.total_closed.fetch_add(1, Ordering::Relaxed);
         }
-
         Ok(())
     }
 
-    /// 연결 확인
+    /// Verify a logged-in connection using RESET.
     pub async fn verify_connectivity(&self) -> DriverResult<()> {
         let mut conn = self.acquire().await?;
-        // RESET 메시지로 연결 확인
-        if let Some(ref mut client) = conn.bolt_client {
-            client.reset().await.map_err(|e| {
-                DriverError::connection(format!("Connection verification failed: {}", e))
-            })?;
-        }
+        let client = conn
+            .bolt_client_mut()
+            .ok_or_else(|| DriverError::connection("Missing Bolt client"))?;
+        timeout(self.config.validation_timeout, client.reset())
+            .await
+            .map_err(|_| self.timed_out("Connection verification timeout"))??;
         conn.return_to_pool();
         Ok(())
     }
@@ -609,7 +617,7 @@ impl ConnectionPool {
     /// let warmed = pool.warmup(0).await?;
     /// ```
     pub async fn warmup(&self, count: usize) -> DriverResult<usize> {
-        if !*self.open.read() {
+        if self.state.slots.is_closed() {
             return Err(DriverError::pool("Pool is closed"));
         }
 
@@ -631,28 +639,34 @@ impl ConnectionPool {
             return Ok(0);
         }
 
-        let to_create = target - current_idle;
+        // Hold each slot until the batch is complete, so warmup cannot
+        // exceed max_size or repeatedly acquire one idle socket.
+        let mut batch = Vec::new();
         let mut created = 0;
-
-        for _ in 0..to_create {
-            match self.create_connection().await {
-                Ok(mut conn) => {
-                    conn.mark_idle();
-                    self.idle_connections.lock().push_back(conn);
-                    created += 1;
+        for _ in 0..target {
+            let Ok(permit) = self.state.slots.clone().try_acquire_owned() else {
+                break;
+            };
+            match self.checkout(permit).await {
+                Ok((conn, is_new)) => {
+                    created += usize::from(is_new);
+                    batch.push(conn);
                 }
-                Err(e) => {
-                    // 부분 성공 시 경고만 로그
-                    tracing::warn!("Warmup connection failed: {}", e);
-                    // 첫 번째 연결도 실패하면 에러 반환
-                    if created == 0 {
-                        return Err(e);
+                Err(error) => {
+                    for conn in batch {
+                        conn.return_to_pool();
                     }
-                    break;
+                    return if created == 0 {
+                        Err(error)
+                    } else {
+                        Ok(created)
+                    };
                 }
             }
         }
-
+        for conn in batch {
+            conn.return_to_pool();
+        }
         Ok(created)
     }
 
@@ -676,32 +690,33 @@ impl ConnectionPool {
 
     /// 메트릭 조회
     pub fn metrics(&self) -> PoolMetrics {
-        let idle = self.idle_connections.lock().len();
+        let idle = self.state.idle.lock().len();
+        let in_use = self.in_use_count();
 
         PoolMetrics {
-            size: self.size.load(Ordering::Relaxed),
+            size: idle + in_use,
             idle,
-            in_use: self.in_use.load(Ordering::Relaxed),
+            in_use,
             total_acquisitions: self.total_acquisitions.load(Ordering::Relaxed),
             total_created: self.total_created.load(Ordering::Relaxed),
-            total_closed: self.total_closed.load(Ordering::Relaxed),
-            total_timeouts: 0,
+            total_closed: self.state.closed.load(Ordering::Relaxed),
+            total_timeouts: self.total_timeouts.load(Ordering::Relaxed),
         }
     }
 
     /// 풀 크기
     pub fn size(&self) -> usize {
-        self.size.load(Ordering::Relaxed)
+        self.idle_count() + self.in_use_count()
     }
 
     /// 유휴 연결 수
     pub fn idle_count(&self) -> usize {
-        self.idle_connections.lock().len()
+        self.state.idle.lock().len()
     }
 
     /// 사용 중인 연결 수
     pub fn in_use_count(&self) -> usize {
-        self.in_use.load(Ordering::Relaxed)
+        self.state.in_use.load(Ordering::Relaxed)
     }
 }
 
@@ -723,6 +738,7 @@ impl std::fmt::Debug for ConnectionPool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::driver::base_tests::pool as live_pool;
 
     fn create_test_pool() -> ConnectionPool {
         ConnectionPool::new(
@@ -785,7 +801,7 @@ mod tests {
     #[tokio::test]
     #[ignore] // 실제 Bolt 서버 연결 필요
     async fn test_pool_acquire() {
-        let pool = create_test_pool();
+        let pool = live_pool(PoolConfig::default());
 
         let conn = pool.acquire().await.unwrap();
         assert_eq!(pool.size(), 1);
@@ -797,7 +813,7 @@ mod tests {
     #[tokio::test]
     #[ignore] // 실제 Bolt 서버 연결 필요
     async fn test_pool_acquire_multiple() {
-        let pool = Arc::new(create_test_pool());
+        let pool = Arc::new(live_pool(PoolConfig::default()));
 
         let mut conns = Vec::new();
         for _ in 0..5 {
@@ -820,7 +836,7 @@ mod tests {
     #[tokio::test]
     #[ignore] // 실제 Bolt 서버 연결 필요
     async fn test_pool_reuse_connection() {
-        let pool = Arc::new(create_test_pool());
+        let pool = Arc::new(live_pool(PoolConfig::default()));
 
         // 첫 번째 연결
         let mut conn1 = pool.acquire().await.unwrap();
@@ -839,7 +855,7 @@ mod tests {
     #[tokio::test]
     #[ignore] // 실제 Bolt 서버 연결 필요
     async fn test_pool_metrics() {
-        let pool = Arc::new(create_test_pool());
+        let pool = Arc::new(live_pool(PoolConfig::default()));
 
         let mut conn = pool.acquire().await.unwrap();
         conn.set_pool(pool.clone());
@@ -860,12 +876,10 @@ mod tests {
     #[tokio::test]
     #[ignore] // 실제 Bolt 서버 연결 필요
     async fn test_pool_close() {
-        let pool = create_test_pool();
+        let pool = live_pool(PoolConfig::default());
 
         // 연결 생성
         let conn = pool.acquire().await.unwrap();
-        // Note: return_to_pool requires pool reference to be set on connection
-        // For now, use direct return_connection method
         pool.return_connection(conn);
 
         assert_eq!(pool.idle_count(), 1);
@@ -927,11 +941,7 @@ mod tests {
             .with_warmup()
             .build();
 
-        let pool = ConnectionPool::with_auth(
-            ServerAddress::new("localhost", 7687),
-            config,
-            AuthToken::None,
-        );
+        let pool = live_pool(config);
 
         // 워밍업 전
         assert_eq!(pool.idle_count(), 0);
@@ -948,8 +958,7 @@ mod tests {
     #[tokio::test]
     #[ignore] // 실제 Bolt 서버 연결 필요
     async fn test_pool_warmup_custom_count() {
-        let pool =
-            ConnectionPool::new(ServerAddress::new("localhost", 7687), PoolConfig::default());
+        let pool = live_pool(PoolConfig::default());
 
         // 5개 연결 워밍업
         let warmed = pool.warmup(5).await.unwrap();
@@ -962,22 +971,14 @@ mod tests {
     async fn test_pool_warmup_if_enabled() {
         // 워밍업 비활성화
         let config_disabled = PoolConfig::default();
-        let pool_disabled = ConnectionPool::with_auth(
-            ServerAddress::new("localhost", 7687),
-            config_disabled,
-            AuthToken::None,
-        );
+        let pool_disabled = live_pool(config_disabled);
 
         let result = pool_disabled.warmup_if_enabled().await.unwrap();
         assert!(result.is_none());
 
         // 워밍업 활성화
         let config_enabled = PoolConfig::builder().with_warmup_size(2).build();
-        let pool_enabled = ConnectionPool::with_auth(
-            ServerAddress::new("localhost", 7687),
-            config_enabled,
-            AuthToken::None,
-        );
+        let pool_enabled = live_pool(config_enabled);
 
         let result = pool_enabled.warmup_if_enabled().await.unwrap();
         assert_eq!(result, Some(2));
@@ -985,8 +986,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_pool_warmup_closed_pool() {
-        let pool =
-            ConnectionPool::new(ServerAddress::new("localhost", 7687), PoolConfig::default());
+        let pool = create_test_pool();
 
         // 풀 닫기
         pool.close().await.unwrap();

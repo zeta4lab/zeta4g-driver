@@ -16,6 +16,7 @@
 
 pub mod client;
 pub mod connection;
+pub(crate) mod tls;
 
 pub use client::{BoltClient, RoutingInfo};
 pub use connection::BoltConnection;

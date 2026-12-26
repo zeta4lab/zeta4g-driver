@@ -249,6 +249,42 @@ impl fmt::Display for BoltError {
 
 impl std::error::Error for BoltError {}
 
+/// BoltError를 DriverError로 변환
+impl From<crate::bolt::BoltError> for DriverError {
+    fn from(err: crate::bolt::BoltError) -> Self {
+        use crate::bolt::BoltError;
+        match err {
+            BoltError::Io(e) => DriverError::Connection(e.to_string()),
+            BoltError::Protocol(msg) => DriverError::Protocol(msg),
+            BoltError::Query(msg) => {
+                // "code: message" 형태인 경우 파싱
+                if let Some((code, message)) = msg.split_once(": ") {
+                    DriverError::query(code, message)
+                } else {
+                    DriverError::query("Neo.ClientError.Statement.ExecutionFailed", msg)
+                }
+            }
+            BoltError::Handshake(e) => DriverError::Protocol(format!("Handshake: {}", e)),
+            BoltError::PackStream(e) => DriverError::Protocol(format!("PackStream: {}", e)),
+            BoltError::Connection(msg) => DriverError::Connection(msg),
+            BoltError::Timeout => DriverError::timeout("Bolt operation timed out"),
+            BoltError::Authentication(msg) => DriverError::Authentication(msg),
+            BoltError::Transaction(msg) => DriverError::transaction(msg),
+            BoltError::InvalidState(msg) => {
+                DriverError::transaction(format!("Invalid state: {}", msg))
+            }
+            BoltError::UnsupportedVersion(ver) => {
+                DriverError::Protocol(format!("Unsupported version: {}", ver))
+            }
+            BoltError::MessageTooLarge { size, max } => {
+                DriverError::Protocol(format!("Message too large: {} bytes (max: {})", size, max))
+            }
+            BoltError::ConnectionClosed => DriverError::Connection("Connection closed".to_string()),
+            BoltError::ServerShutdown => DriverError::service_unavailable("Server shutdown"),
+        }
+    }
+}
+
 impl From<BoltError> for DriverError {
     fn from(err: BoltError) -> Self {
         if err.is_authentication_error() {

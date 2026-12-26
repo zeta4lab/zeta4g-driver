@@ -591,8 +591,7 @@ impl Session {
         // 쿼리 실행
         let bolt_result = client
             .run(&query.text, parameters, self.config.database.as_deref())
-            .await
-            .map_err(|e| DriverError::query("QueryExecutionError", format!("{}", e)))?;
+            .await?;
 
         // 북마크 업데이트
         if let Some(bookmark_str) = &bolt_result.bookmark {
