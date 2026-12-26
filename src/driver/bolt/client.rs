@@ -22,7 +22,7 @@ use crate::bolt::message::AuthToken as BoltAuthToken;
 use crate::bolt::packstream::PackStreamValue;
 use crate::bolt::{
     BeginMessage, BoltError, BoltRequest, BoltResponse, BoltResult, BoltVersion, HelloMessage,
-    PullMessage, RouteMessage, RunMessage,
+    LogonMessage, PullMessage, RouteMessage, RunMessage, SuccessMessage,
 };
 
 use super::super::driver::ServerAddress;
@@ -193,7 +193,7 @@ fn parse_server_address(s: &str) -> Option<ServerAddress> {
 /// High-level Bolt client.
 ///
 /// Wraps a BoltConnection and provides a convenient API for:
-/// - Authentication (HELLO)
+/// - Authentication (HELLO, plus LOGON from Bolt 5.1)
 /// - Query execution (RUN + PULL)
 /// - Transaction management (BEGIN, COMMIT, ROLLBACK)
 pub struct BoltClient {
@@ -217,40 +217,70 @@ impl BoltClient {
         let mut connection = BoltConnection::connect(address).await?;
         connection.handshake().await?;
 
-        Ok(Self {
+        Ok(Self::negotiated(connection))
+    }
+
+    fn negotiated(connection: BoltConnection) -> Self {
+        Self {
             connection,
             state: BoltClientState::Disconnected,
             server_agent: None,
             connection_id: None,
             database: None,
-        })
+        }
     }
 
-    /// Authenticate with the server using HELLO.
+    /// Authenticate with HELLO and, for Bolt 5.1 and later, LOGON.
     pub async fn hello(&mut self, auth: Option<BoltAuthToken>) -> BoltResult<()> {
-        let auth_token = auth.unwrap_or_else(BoltAuthToken::none);
-        let hello = HelloMessage::new(CLIENT_USER_AGENT).with_auth(auth_token);
-        let request = BoltRequest::Hello(hello);
+        self.hello_with_agent(auth.unwrap_or_else(BoltAuthToken::none), CLIENT_USER_AGENT)
+            .await
+    }
 
-        let response = self.connection.request(request).await?;
+    pub(crate) async fn hello_with_agent(
+        &mut self,
+        auth: BoltAuthToken,
+        agent: &str,
+    ) -> BoltResult<()> {
+        if self.state != BoltClientState::Disconnected {
+            return Err(BoltError::InvalidState("HELLO already attempted".into()));
+        }
+        let version = self
+            .protocol_version()
+            .ok_or_else(|| BoltError::InvalidState("Missing Bolt handshake".into()))?;
+        self.state = BoltClientState::Failed;
+        let mut hello = HelloMessage::new(agent);
+        if version >= BoltVersion::V5_3 {
+            let product = PackStreamValue::String(CLIENT_USER_AGENT.into());
+            hello.extra.insert(
+                "bolt_agent".into(),
+                PackStreamValue::Map(HashMap::from([("product".into(), product)])),
+            );
+        }
+        let logon = if version.supports_logon() {
+            Some(LogonMessage::new(auth))
+        } else {
+            hello.auth = Some(auth);
+            None
+        };
+        let metadata = self.login_step(BoltRequest::Hello(hello)).await?;
+        if let Some(logon) = logon {
+            self.login_step(BoltRequest::Logon(logon)).await?;
+        }
+        self.server_agent = metadata.server().map(String::from);
+        self.connection_id = metadata.connection_id().map(String::from);
+        self.state = BoltClientState::Ready;
+        Ok(())
+    }
 
-        match response {
-            BoltResponse::Success(success) => {
-                self.server_agent = success.server().map(String::from);
-                self.connection_id = success.connection_id().map(String::from);
-                self.state = BoltClientState::Ready;
-                Ok(())
-            }
-            BoltResponse::Failure(failure) => {
-                self.state = BoltClientState::Failed;
-                Err(BoltError::Query(format!(
-                    "{}: {}",
-                    failure.code, failure.message
-                )))
-            }
-            _ => Err(BoltError::Protocol(
-                "Unexpected response to HELLO".to_string(),
-            )),
+    async fn login_step(&mut self, request: BoltRequest) -> BoltResult<SuccessMessage> {
+        let name = request.name();
+        match self.connection.request(request).await? {
+            BoltResponse::Success(metadata) => Ok(metadata),
+            // A server error may echo credentials. Never include the response body.
+            BoltResponse::Failure(_) => Err(BoltError::Authentication(format!("{name} rejected"))),
+            _ => Err(BoltError::Protocol(format!(
+                "Unexpected response to {name}"
+            ))),
         }
     }
 
@@ -270,8 +300,11 @@ impl BoltClient {
 
         // Build RUN message
         let mut run = RunMessage::new(query).with_parameters(parameters);
-        if let Some(db) = database.or(self.database.as_deref()) {
-            run = run.with_database(db);
+        // Inside a transaction the database is fixed by BEGIN.
+        if !in_transaction {
+            if let Some(db) = database.or(self.database.as_deref()) {
+                run = run.with_database(db);
+            }
         }
 
         // Send RUN

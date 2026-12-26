@@ -16,96 +16,98 @@
 
 use std::fmt;
 
-/// Bolt protocol versions.
-///
-/// Version numbers are encoded as 4-byte big-endian integers:
-/// - Major version in high 2 bytes
-/// - Minor version in low 2 bytes
-///
-/// For example: V4_3 = 0x0004_0003 (major=4, minor=3)
+/// An exact Bolt version, represented by its big-endian wire word.
+/// Exact selections are `[0, 0, minor, major]`. Only offers can contain ranges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u32)]
 pub enum BoltVersion {
-    /// Bolt 4.0 (Neo4j 4.0)
-    V4_0 = 0x0004_0000,
-    /// Bolt 4.1 (Neo4j 4.1)
-    V4_1 = 0x0004_0001,
-    /// Bolt 4.2 (Neo4j 4.2)
-    V4_2 = 0x0004_0002,
-    /// Bolt 4.3 (Neo4j 4.3) - Added ROUTE message
-    V4_3 = 0x0004_0003,
-    /// Bolt 4.4 (Neo4j 4.4)
-    V4_4 = 0x0004_0004,
-    /// Bolt 5.0 (Neo4j 5.0) - Element IDs, LOGON/LOGOFF
-    V5_0 = 0x0005_0000,
+    /// Bolt 4.0
+    V4_0 = 0x0004,
+    /// Bolt 4.1
+    V4_1 = 0x0104,
+    /// Bolt 4.2
+    V4_2 = 0x0204,
+    /// Bolt 4.3 introduced version ranges.
+    V4_3 = 0x0304,
+    /// Bolt 4.4
+    V4_4 = 0x0404,
+    /// Bolt 5.0 introduced element IDs. Authentication is still in HELLO.
+    V5_0 = 0x0005,
+    /// Bolt 5.1 separates HELLO and LOGON.
+    V5_1 = 0x0105,
+    /// Bolt 5.2
+    V5_2 = 0x0205,
+    /// Bolt 5.3 requires bolt_agent in HELLO.
+    V5_3 = 0x0305,
+    /// Bolt 5.4
+    V5_4 = 0x0405,
 }
 
 impl BoltVersion {
     /// All supported versions in order of preference (newest first).
-    pub const ALL: [BoltVersion; 6] = [
-        BoltVersion::V5_0,
-        BoltVersion::V4_4,
-        BoltVersion::V4_3,
-        BoltVersion::V4_2,
-        BoltVersion::V4_1,
-        BoltVersion::V4_0,
+    pub const ALL: [Self; 10] = [
+        Self::V5_4,
+        Self::V5_3,
+        Self::V5_2,
+        Self::V5_1,
+        Self::V5_0,
+        Self::V4_4,
+        Self::V4_3,
+        Self::V4_2,
+        Self::V4_1,
+        Self::V4_0,
     ];
 
-    /// Create a BoltVersion from a raw u32 value.
+    /// Parse an exact selection from its wire word.
     pub fn from_u32(value: u32) -> Option<Self> {
-        match value {
-            0x0004_0000 => Some(BoltVersion::V4_0),
-            0x0004_0001 => Some(BoltVersion::V4_1),
-            0x0004_0002 => Some(BoltVersion::V4_2),
-            0x0004_0003 => Some(BoltVersion::V4_3),
-            0x0004_0004 => Some(BoltVersion::V4_4),
-            0x0005_0000 => Some(BoltVersion::V5_0),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|v| v.as_u32() == value)
     }
 
-    /// Get the raw u32 value.
+    /// Return the exact wire word.
     pub fn as_u32(self) -> u32 {
         self as u32
     }
 
     /// Get the major version number.
     pub fn major(self) -> u16 {
-        ((self as u32) >> 16) as u16
+        self.to_bytes()[3].into()
     }
 
     /// Get the minor version number.
     pub fn minor(self) -> u16 {
-        ((self as u32) & 0xFFFF) as u16
+        self.to_bytes()[2].into()
     }
 
-    /// Convert to big-endian bytes.
+    /// Encode an exact selection.
     pub fn to_bytes(self) -> [u8; 4] {
-        (self as u32).to_be_bytes()
+        self.as_u32().to_be_bytes()
     }
 
-    /// Parse from big-endian bytes.
+    /// Parse an exact selection, rejecting ranges and nonzero reserved bits.
     pub fn from_bytes(bytes: [u8; 4]) -> Option<Self> {
-        let value = u32::from_be_bytes(bytes);
-        Self::from_u32(value)
+        Self::from_u32(u32::from_be_bytes(bytes))
     }
 
-    /// Check if this version supports the ROUTE message.
+    pub(crate) fn offered_by(self, [reserved, range, minor, major]: [u8; 4]) -> bool {
+        reserved == 0
+            && range <= minor
+            && self.major() == u16::from(major)
+            && (minor - range..=minor).contains(&self.to_bytes()[2])
+    }
+
+    /// Check whether the protocol defines ROUTE.
     pub fn supports_route(self) -> bool {
-        matches!(
-            self,
-            BoltVersion::V4_3 | BoltVersion::V4_4 | BoltVersion::V5_0
-        )
+        self >= Self::V4_3
     }
 
-    /// Check if this version uses element IDs (Neo4j 5.x style).
+    /// Check whether the protocol uses element IDs.
     pub fn uses_element_ids(self) -> bool {
-        matches!(self, BoltVersion::V5_0)
+        self >= Self::V5_0
     }
 
-    /// Check if this version supports LOGON/LOGOFF messages.
+    /// Check whether authentication is separate from HELLO.
     pub fn supports_logon(self) -> bool {
-        matches!(self, BoltVersion::V5_0)
+        self >= Self::V5_1
     }
 }
 
@@ -123,7 +125,7 @@ impl PartialOrd for BoltVersion {
 
 impl Ord for BoltVersion {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.as_u32().cmp(&other.as_u32())
+        (self.major(), self.minor()).cmp(&(other.major(), other.minor()))
     }
 }
 
@@ -133,18 +135,18 @@ mod tests {
 
     #[test]
     fn test_version_values() {
-        assert_eq!(BoltVersion::V4_0 as u32, 0x0004_0000);
-        assert_eq!(BoltVersion::V4_1 as u32, 0x0004_0001);
-        assert_eq!(BoltVersion::V4_2 as u32, 0x0004_0002);
-        assert_eq!(BoltVersion::V4_3 as u32, 0x0004_0003);
-        assert_eq!(BoltVersion::V4_4 as u32, 0x0004_0004);
-        assert_eq!(BoltVersion::V5_0 as u32, 0x0005_0000);
+        assert_eq!(BoltVersion::V4_0 as u32, 0x0004);
+        assert_eq!(BoltVersion::V4_1 as u32, 0x0104);
+        assert_eq!(BoltVersion::V4_2 as u32, 0x0204);
+        assert_eq!(BoltVersion::V4_3 as u32, 0x0304);
+        assert_eq!(BoltVersion::V4_4 as u32, 0x0404);
+        assert_eq!(BoltVersion::V5_0 as u32, 0x0005);
     }
 
     #[test]
     fn test_version_from_u32() {
-        assert_eq!(BoltVersion::from_u32(0x0004_0000), Some(BoltVersion::V4_0));
-        assert_eq!(BoltVersion::from_u32(0x0005_0000), Some(BoltVersion::V5_0));
+        assert_eq!(BoltVersion::from_u32(0x0004), Some(BoltVersion::V4_0));
+        assert_eq!(BoltVersion::from_u32(0x0005), Some(BoltVersion::V5_0));
         assert_eq!(BoltVersion::from_u32(0x0003_0000), None);
         assert_eq!(BoltVersion::from_u32(0x0000_0000), None);
     }
@@ -161,7 +163,7 @@ mod tests {
     fn test_version_bytes() {
         let v43 = BoltVersion::V4_3;
         let bytes = v43.to_bytes();
-        assert_eq!(bytes, [0x00, 0x04, 0x00, 0x03]);
+        assert_eq!(bytes, [0, 0, 3, 4]);
         assert_eq!(BoltVersion::from_bytes(bytes), Some(BoltVersion::V4_3));
     }
 
@@ -200,14 +202,15 @@ mod tests {
     #[test]
     fn test_supports_logon() {
         assert!(!BoltVersion::V4_4.supports_logon());
-        assert!(BoltVersion::V5_0.supports_logon());
+        assert!(!BoltVersion::V5_0.supports_logon());
+        assert!(BoltVersion::V5_1.supports_logon());
     }
 
     #[test]
     fn test_all_versions() {
-        assert_eq!(BoltVersion::ALL.len(), 6);
-        // Should be sorted newest to oldest
-        assert_eq!(BoltVersion::ALL[0], BoltVersion::V5_0);
-        assert_eq!(BoltVersion::ALL[5], BoltVersion::V4_0);
+        assert!(BoltVersion::ALL.windows(2).all(|pair| pair[0] > pair[1]));
+        for v in BoltVersion::ALL {
+            assert_eq!(BoltVersion::from_bytes(v.to_bytes()), Some(v));
+        }
     }
 }

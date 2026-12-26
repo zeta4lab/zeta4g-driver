@@ -256,12 +256,12 @@ impl SuccessMessage {
             ));
         }
 
-        let metadata = if !s.fields.is_empty() {
-            s.fields[0].as_map().cloned().unwrap_or_default()
-        } else {
-            HashMap::new()
+        let [PackStreamValue::Map(metadata)] = s.fields.as_slice() else {
+            return Err(PackStreamError::InvalidStructure(
+                "SUCCESS requires one metadata map".to_owned(),
+            ));
         };
-
+        let metadata = metadata.clone();
         Ok(Self { metadata })
     }
 }

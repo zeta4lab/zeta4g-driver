@@ -250,3 +250,38 @@ fn invalid_tls_configuration_never_disables_verification() {
         assert!(Driver::new(uri, AuthToken::none()).is_err());
     }
 }
+
+#[tokio::test]
+async fn modern_hello_must_succeed_before_any_credentials_are_sent() {
+    for reply in [
+        FAILURE,
+        b"\x00\x02\xb0\x70\x00\x00",
+        b"\x00\x02\xb0\x7e\x00\x00",
+    ] {
+        let server = listener().await;
+        let address = server.local_addr().unwrap().to_string();
+        let peer = async {
+            let (mut peer, _) = server.accept().await.unwrap();
+            peer.read_exact(&mut [0; 20]).await.unwrap();
+            peer.write_all(&[0, 0, 1, 5]).await.unwrap();
+            let hello = request(&mut peer, 1).await;
+            assert_eq!(hello.fields[0].as_map().unwrap().len(), 1);
+            peer.write_all(reply).await.unwrap();
+            assert_eq!(peer.read(&mut [0; 1]).await.unwrap(), 0);
+        };
+        let client = async {
+            use zeta4g_driver::driver::bolt::{BoltAuthToken, BoltClient};
+            let mut client = BoltClient::connect(&address).await.unwrap();
+            assert!(client
+                .hello(Some(BoltAuthToken::basic("unused", "sentinel")))
+                .await
+                .is_err());
+            assert!(!client.is_ready());
+        };
+        timeout(Duration::from_secs(4), async {
+            tokio::join!(peer, client);
+        })
+        .await
+        .unwrap();
+    }
+}

@@ -14,8 +14,8 @@
 
 //! Bolt protocol message types.
 //!
-//! This module implements all Bolt protocol request and response messages
-//! for versions 4.0 through 5.0.
+//! Request and response types used by the direct client, including
+//! version-dependent authentication.
 
 pub mod metadata;
 pub mod request;

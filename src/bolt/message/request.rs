@@ -50,7 +50,7 @@ impl AccessMode {
     }
 }
 
-/// Authentication token for HELLO message.
+/// Authentication token for HELLO (through 5.0) or LOGON (5.1+).
 #[derive(Debug, Clone)]
 pub struct AuthToken {
     /// Authentication scheme (e.g., "basic", "bearer")
@@ -269,7 +269,7 @@ pub struct HelloMessage {
     pub auth: Option<AuthToken>,
     /// Routing context
     pub routing: Option<HashMap<String, PackStreamValue>>,
-    /// Patch bolt (Bolt 5.1+)
+    /// Optional Bolt patches.
     pub patch_bolt: Option<Vec<String>>,
     /// Additional extra data
     pub extra: HashMap<String, PackStreamValue>,
@@ -348,7 +348,7 @@ impl HelloMessage {
             .map(|s| s.to_string())
             .unwrap_or_else(|| "Unknown".to_string());
 
-        let auth = AuthToken::from_map(extra);
+        let auth = extra.get("scheme").and_then(|_| AuthToken::from_map(extra));
 
         let routing = extra.get("routing").and_then(|v| v.as_map()).cloned();
 
