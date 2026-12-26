@@ -108,17 +108,9 @@ impl PoolConfig {
 }
 
 /// 풀 설정 빌더
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct PoolConfigBuilder {
     config: PoolConfig,
-}
-
-impl Default for PoolConfigBuilder {
-    fn default() -> Self {
-        Self {
-            config: PoolConfig::default(),
-        }
-    }
 }
 
 impl PoolConfigBuilder {

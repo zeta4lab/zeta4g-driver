@@ -83,6 +83,10 @@
 #[cfg(test)]
 mod base_tests;
 pub mod bolt;
+#[expect(
+    clippy::module_inception,
+    reason = "private implementation behind the public driver module"
+)]
 mod driver;
 mod error;
 mod pool;

@@ -33,6 +33,10 @@ pub enum ServerRole {
 
 impl ServerRole {
     /// 문자열에서 역할 파싱
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "preserve the existing non-Result parser API"
+    )]
     pub fn from_str(s: &str) -> Option<Self> {
         match s.to_uppercase().as_str() {
             "ROUTE" => Some(Self::Route),

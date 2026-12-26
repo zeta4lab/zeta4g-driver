@@ -117,7 +117,7 @@ impl Decoder for BoltCodec {
                 let message_data = self.message_buffer.split();
                 self.in_message = false;
 
-                let value = decode(&message_data).map_err(|e| BoltError::PackStream(e))?;
+                let value = decode(&message_data).map_err(BoltError::PackStream)?;
 
                 return Ok(Some(value));
             }
@@ -150,7 +150,7 @@ impl Encoder<PackStreamValue> for BoltCodec {
     type Error = BoltError;
 
     fn encode(&mut self, item: PackStreamValue, dst: &mut BytesMut) -> Result<(), Self::Error> {
-        let encoded = encode(&item).map_err(|e| BoltError::PackStream(e))?;
+        let encoded = encode(&item).map_err(BoltError::PackStream)?;
         self.encode_chunked(&encoded, dst);
         Ok(())
     }
@@ -183,7 +183,7 @@ impl Decoder for BoltRequestCodec {
                     .ok_or_else(|| BoltError::Protocol("Expected structure".to_string()))?;
 
                 let request =
-                    BoltRequest::from_structure(structure).map_err(|e| BoltError::PackStream(e))?;
+                    BoltRequest::from_structure(structure).map_err(BoltError::PackStream)?;
 
                 Ok(Some(request))
             }
@@ -228,8 +228,8 @@ impl Decoder for BoltResponseCodec {
                     .as_structure()
                     .ok_or_else(|| BoltError::Protocol("Expected structure".to_string()))?;
 
-                let response = BoltResponse::from_structure(structure)
-                    .map_err(|e| BoltError::PackStream(e))?;
+                let response =
+                    BoltResponse::from_structure(structure).map_err(BoltError::PackStream)?;
 
                 Ok(Some(response))
             }
@@ -251,7 +251,7 @@ impl Encoder<BoltRequest> for BoltResponseCodec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bolt::message::{HelloMessage, SuccessMessage};
+    use crate::bolt::message::SuccessMessage;
     use crate::bolt::packstream::PackStreamStructure;
 
     #[test]
@@ -371,7 +371,7 @@ mod tests {
 
         // Should skip empty and return the boolean
         let decoded = codec.decode(&mut buf).unwrap().unwrap();
-        assert_eq!(decoded.as_bool().unwrap(), true);
+        assert!(decoded.as_bool().unwrap());
     }
 
     #[test]

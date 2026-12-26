@@ -177,7 +177,7 @@ impl IntoIterator for Record {
     type IntoIter = std::iter::Zip<std::vec::IntoIter<String>, std::vec::IntoIter<Value>>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.keys.into_iter().zip(self.values.into_iter())
+        self.keys.into_iter().zip(self.values)
     }
 }
 
@@ -317,7 +317,7 @@ mod tests {
 
         assert_eq!(record.get_string("name").unwrap(), "Alice");
         assert_eq!(record.get_int("age").unwrap(), 30);
-        assert_eq!(record.get_bool("active").unwrap(), true);
+        assert!(record.get_bool("active").unwrap());
     }
 
     #[test]

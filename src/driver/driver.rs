@@ -31,26 +31,41 @@ use super::session::{Session, SessionConfig};
 // ============================================================================
 
 /// 인증 토큰
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub enum AuthToken {
     /// 인증 없음
+    #[default]
     None,
     /// Basic 인증 (사용자명/비밀번호)
     Basic {
+        /// Account name.
         username: String,
+        /// Account password.
         password: String,
+        /// Authentication realm.
         realm: Option<String>,
     },
     /// Bearer 토큰
-    Bearer { token: String },
+    Bearer {
+        /// Access token for the Bolt audience.
+        token: String,
+    },
     /// Kerberos 인증
-    Kerberos { ticket: String },
+    Kerberos {
+        /// Service ticket.
+        ticket: String,
+    },
     /// 커스텀 인증
     Custom {
+        /// Account identifier.
         principal: String,
+        /// Authentication secret.
         credentials: String,
+        /// Authentication realm.
         realm: String,
+        /// Authentication scheme name.
         scheme: String,
+        /// Extra fields for the scheme.
         parameters: Option<std::collections::HashMap<String, String>>,
     },
 }
@@ -114,12 +129,6 @@ impl fmt::Debug for AuthToken {
         f.debug_struct("AuthToken")
             .field("scheme", &self.scheme())
             .finish_non_exhaustive()
-    }
-}
-
-impl Default for AuthToken {
-    fn default() -> Self {
-        Self::None
     }
 }
 

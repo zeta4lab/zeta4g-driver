@@ -34,6 +34,10 @@ pub enum AccessMode {
 
 impl AccessMode {
     /// Convert from string.
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "preserve the existing non-Result parser API"
+    )]
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "r" | "read" => AccessMode::Read,
@@ -850,7 +854,7 @@ impl RouteMessage {
 
         let routing = s
             .fields
-            .get(0)
+            .first()
             .and_then(|v| v.as_map())
             .cloned()
             .unwrap_or_default();
@@ -918,7 +922,7 @@ impl LogonMessage {
             ));
         }
 
-        let auth_map = s.fields.get(0).and_then(|v| v.as_map()).ok_or_else(|| {
+        let auth_map = s.fields.first().and_then(|v| v.as_map()).ok_or_else(|| {
             PackStreamError::InvalidStructure("LOGON requires auth map".to_string())
         })?;
 

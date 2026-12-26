@@ -449,7 +449,7 @@ impl FailureMessage {
             ));
         }
 
-        let metadata = s.fields.get(0).and_then(|v| v.as_map()).ok_or_else(|| {
+        let metadata = s.fields.first().and_then(|v| v.as_map()).ok_or_else(|| {
             PackStreamError::InvalidStructure("FAILURE requires metadata map".to_string())
         })?;
 

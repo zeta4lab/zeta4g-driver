@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn test_roundtrip_float() {
-        for v in [0.0f64, 1.0, -1.0, 3.14159, f64::MAX, f64::MIN] {
+        for v in [0.0f64, 1.0, -1.0, std::f64::consts::PI, f64::MAX, f64::MIN] {
             let value = PackStreamValue::Float(v);
             let bytes = encode(&value).unwrap();
             let decoded = decode(&bytes).unwrap();

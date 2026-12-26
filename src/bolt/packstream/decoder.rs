@@ -382,13 +382,8 @@ mod tests {
 
     #[test]
     fn test_decode_float() {
-        let data = [0xC1, 0x40, 0x09, 0x1E, 0xB8, 0x51, 0xEB, 0x85, 0x1F];
-        let value = decode(&data).unwrap();
-        if let PackStreamValue::Float(f) = value {
-            assert!((f - 3.14).abs() < 0.001);
-        } else {
-            panic!("Expected float");
-        }
+        let data = [0xC1, 0x40, 0x0A, 0, 0, 0, 0, 0, 0];
+        assert_eq!(decode(&data).unwrap(), PackStreamValue::Float(3.25));
     }
 
     #[test]

@@ -57,7 +57,12 @@ pub enum BoltError {
     UnsupportedVersion(u32),
 
     /// Message too large
-    MessageTooLarge { size: usize, max: usize },
+    MessageTooLarge {
+        /// Accumulated bytes.
+        size: usize,
+        /// Configured byte limit.
+        max: usize,
+    },
 
     /// Timeout error
     Timeout,
@@ -150,7 +155,9 @@ impl From<PackStreamError> for BoltError {
 pub enum HandshakeError {
     /// Invalid magic number received
     InvalidMagic {
+        /// Bolt magic bytes.
         expected: [u8; 4],
+        /// Prefix sent by the peer.
         received: [u8; 4],
     },
 
@@ -202,25 +209,38 @@ pub struct BoltErrorCode;
 
 impl BoltErrorCode {
     // Client errors (recoverable)
+    /// Authentication failed.
     pub const AUTHENTICATION_FAILED: &'static str = "Neo.ClientError.Security.AuthenticationFailed";
+    /// Access denied.
     pub const UNAUTHORIZED: &'static str = "Neo.ClientError.Security.Unauthorized";
+    /// Invalid statement syntax.
     pub const SYNTAX_ERROR: &'static str = "Neo.ClientError.Statement.SyntaxError";
+    /// Invalid statement semantics.
     pub const SEMANTIC_ERROR: &'static str = "Neo.ClientError.Statement.SemanticError";
+    /// Missing query parameter.
     pub const PARAMETER_MISSING: &'static str = "Neo.ClientError.Statement.ParameterMissing";
+    /// Schema constraint violation.
     pub const CONSTRAINT_VIOLATION: &'static str =
         "Neo.ClientError.Schema.ConstraintValidationFailed";
+    /// Unknown transaction.
     pub const TRANSACTION_NOT_FOUND: &'static str =
         "Neo.ClientError.Transaction.TransactionNotFound";
+    /// Invalid bookmark.
     pub const INVALID_BOOKMARK: &'static str = "Neo.ClientError.Transaction.InvalidBookmark";
 
     // Database errors
+    /// Unspecified database failure.
     pub const GENERAL_ERROR: &'static str = "Neo.DatabaseError.General.UnknownError";
+    /// Statement execution failure.
     pub const EXECUTION_FAILED: &'static str = "Neo.DatabaseError.Statement.ExecutionFailed";
 
     // Transient errors (retry may succeed)
+    /// Transaction timeout.
     pub const TRANSACTION_TIMEOUT: &'static str =
         "Neo.TransientError.Transaction.TransactionTimedOut";
+    /// Deadlock detected.
     pub const DEADLOCK_DETECTED: &'static str = "Neo.TransientError.Transaction.DeadlockDetected";
+    /// Database unavailable.
     pub const DATABASE_UNAVAILABLE: &'static str = "Neo.TransientError.General.DatabaseUnavailable";
 }
 

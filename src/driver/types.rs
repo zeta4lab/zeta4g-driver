@@ -805,7 +805,7 @@ mod tests {
         assert!(Value::Null.is_null());
         assert_eq!(Value::Boolean(true).as_bool(), Some(true));
         assert_eq!(Value::Integer(42).as_int(), Some(42));
-        assert_eq!(Value::Float(3.14).as_float(), Some(3.14));
+        assert_eq!(Value::Float(3.25).as_float(), Some(3.25));
         assert_eq!(Value::String("hello".into()).as_str(), Some("hello"));
     }
 
@@ -814,7 +814,7 @@ mod tests {
         assert_eq!(Value::Null.to_string(), "null");
         assert_eq!(Value::Boolean(true).to_string(), "true");
         assert_eq!(Value::Integer(42).to_string(), "42");
-        assert_eq!(Value::Float(3.14).to_string(), "3.14");
+        assert_eq!(Value::Float(3.25).to_string(), "3.25");
         assert_eq!(Value::String("hello".into()).to_string(), "\"hello\"");
     }
 
@@ -826,8 +826,8 @@ mod tests {
         let v: Value = 42i64.into();
         assert_eq!(v, Value::Integer(42));
 
-        let v: Value = 3.14f64.into();
-        assert_eq!(v, Value::Float(3.14));
+        let v: Value = 3.25f64.into();
+        assert_eq!(v, Value::Float(3.25));
 
         let v: Value = "hello".into();
         assert_eq!(v, Value::String("hello".into()));
@@ -836,13 +836,13 @@ mod tests {
     #[test]
     fn test_value_try_from() {
         let v = Value::Boolean(true);
-        assert_eq!(bool::try_from(v).unwrap(), true);
+        assert!(bool::try_from(v).unwrap());
 
         let v = Value::Integer(42);
         assert_eq!(i64::try_from(v).unwrap(), 42);
 
-        let v = Value::Float(3.14);
-        assert_eq!(f64::try_from(v).unwrap(), 3.14);
+        let v = Value::Float(3.25);
+        assert_eq!(f64::try_from(v).unwrap(), 3.25);
 
         let v = Value::String("hello".into());
         assert_eq!(String::try_from(v).unwrap(), "hello");
@@ -853,7 +853,7 @@ mod tests {
         assert_eq!(Value::Null.type_name(), "Null");
         assert_eq!(Value::Boolean(true).type_name(), "Boolean");
         assert_eq!(Value::Integer(42).type_name(), "Integer");
-        assert_eq!(Value::Float(3.14).type_name(), "Float");
+        assert_eq!(Value::Float(3.25).type_name(), "Float");
         assert_eq!(Value::String("hello".into()).type_name(), "String");
     }
 

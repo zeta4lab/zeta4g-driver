@@ -49,7 +49,12 @@ pub enum DriverError {
 
     /// 쿼리 에러
     #[error("Query error: {code} - {message}")]
-    Query { code: String, message: String },
+    Query {
+        /// Server error code.
+        code: String,
+        /// Error description.
+        message: String,
+    },
 
     /// 타임아웃 에러
     #[error("Timeout: {0}")]
@@ -73,7 +78,12 @@ pub enum DriverError {
 
     /// 서버 에러
     #[error("Server error: {code} - {message}")]
-    Server { code: String, message: String },
+    Server {
+        /// Server error code.
+        code: String,
+        /// Error description.
+        message: String,
+    },
 
     /// 서비스 불가
     #[error("Service unavailable: {0}")]

@@ -447,7 +447,7 @@ mod tests {
     #[tokio::test]
     async fn test_bolt_error_conversion() {
         // Test BoltError -> DriverError conversion
-        let bolt_io = BoltError::Io(std::io::Error::new(std::io::ErrorKind::Other, "test"));
+        let bolt_io = BoltError::Io(std::io::Error::other("test"));
         let driver_err = DriverError::from(bolt_io);
         assert!(matches!(driver_err, DriverError::Connection(_)));
 

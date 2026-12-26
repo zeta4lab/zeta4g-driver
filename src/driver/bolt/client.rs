@@ -45,7 +45,7 @@ pub enum BoltClientState {
 }
 
 /// Query result from a RUN + PULL sequence
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct BoltQueryResult {
     /// Column names (keys)
     pub keys: Vec<String>,
@@ -61,20 +61,6 @@ pub struct BoltQueryResult {
     pub database: Option<String>,
     /// Has more results?
     pub has_more: bool,
-}
-
-impl Default for BoltQueryResult {
-    fn default() -> Self {
-        Self {
-            keys: Vec::new(),
-            records: Vec::new(),
-            stats: None,
-            bookmark: None,
-            server: None,
-            database: None,
-            has_more: false,
-        }
-    }
 }
 
 /// Routing information from ROUTE response
@@ -138,7 +124,7 @@ impl RoutingInfo {
                     .map(|addresses| {
                         addresses
                             .iter()
-                            .filter_map(|a| a.as_str().and_then(|s| parse_server_address(s)))
+                            .filter_map(|a| a.as_str().and_then(parse_server_address))
                             .collect()
                     })
                     .unwrap_or_default();

@@ -427,6 +427,10 @@ impl NotificationSeverity {
     }
 
     /// Parse from string.
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "preserve the existing non-Result parser API"
+    )]
     pub fn from_str(s: &str) -> Self {
         match s.to_uppercase().as_str() {
             "WARNING" => NotificationSeverity::Warning,
@@ -605,6 +609,10 @@ impl ServerRole {
     }
 
     /// Parse from string.
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "preserve the existing non-Result parser API"
+    )]
     pub fn from_str(s: &str) -> Option<Self> {
         match s.to_uppercase().as_str() {
             "READ" => Some(ServerRole::Read),

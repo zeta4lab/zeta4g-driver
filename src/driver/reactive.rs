@@ -312,7 +312,7 @@ impl FilteredStream {
         F: FnMut(&Record) -> bool + Send + 'static,
     {
         let filtered = tokio_stream::StreamExt::filter(source, move |r| {
-            r.as_ref().map(|rec| predicate(rec)).unwrap_or(true)
+            r.as_ref().map(&mut predicate).unwrap_or(true)
         });
         Self {
             inner: Box::pin(filtered),
@@ -799,7 +799,7 @@ mod tests {
         let records = create_test_records(10);
         let stream = ReactiveRecordStream::from_records(records);
 
-        let mut buffered = stream.buffered(5);
+        let buffered = stream.buffered(5);
         assert_eq!(buffered.capacity(), 5);
 
         let collected = buffered.collect().await;
@@ -843,7 +843,7 @@ mod tests {
         let result: Vec<String> = stream
             .filter(|r| {
                 r.get_int("id")
-                    .map(|id| id >= 10 && id < 20)
+                    .map(|id| (10..20).contains(&id))
                     .unwrap_or(false)
             })
             .map(|r| r.get_string("name").unwrap())
