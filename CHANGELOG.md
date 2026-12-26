@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-26)
 
 - Encode Bolt offers as reserved byte, range, minor and major. Accept the
   Base 5.0 selection `00 00 00 05` and reject zero, malformed, truncated or

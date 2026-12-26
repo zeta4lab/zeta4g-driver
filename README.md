@@ -1,20 +1,23 @@
 # zeta4g-driver
 
 A Tokio-based Rust driver for direct Bolt connections to Zeta4G Base.
-**0.2.0 is under review.** The published 0.1.3 crate rejects Base's Bolt
-5.0 reply and sends plaintext even with a secure URI. Use this checkout to
-evaluate the fix.
+**0.2.0** supports direct Bolt connections to Zeta4G Base 1.5.0.
+It fixes the 0.1.3 handshake rejection and enforces verified TLS for secure URIs.
 
 ## Connect
 
-For a project next to this checkout, use a path dependency. The driver
-requires Rust 1.85 or newer and a native build toolchain for rustls.
+The declared minimum Rust version is 1.85; the release was tested with Rust
+1.99.1 on Linux ARM64. A native build toolchain for rustls is also required.
+Add the driver as a Cargo dependency:
 
 ```toml
 [dependencies]
-zeta4g-driver = { path = "../zeta4g-driver" }
+zeta4g-driver = "0.2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
+
+The same source is available at the [v0.2.0 GitHub tag](https://github.com/zeta4lab/zeta4g-driver/tree/v0.2.0).
+For a local source checkout, the example below can be run with Cargo.
 
 Set `Z4G_EXAMPLE_URI` to the Bolt endpoint, such as
 `bolt+s://localhost:9045`. Supply `Z4G_EXAMPLE_USER` and
