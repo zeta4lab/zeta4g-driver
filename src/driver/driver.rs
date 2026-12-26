@@ -226,7 +226,8 @@ pub struct DriverConfig {
     pub address: ServerAddress,
     /// 인증 토큰
     pub auth: AuthToken,
-    /// TLS 암호화
+    /// Enable verified TLS. When editing this struct directly, preserve
+    /// this flag for secure URIs. The parsed address stores no scheme.
     pub encrypted: bool,
     /// TLS 신뢰 전략
     pub trust_strategy: TrustStrategy,
@@ -238,11 +239,11 @@ pub struct DriverConfig {
     pub connection_timeout: Duration,
     /// 최대 트랜잭션 재시도 시간
     pub max_transaction_retry_time: Duration,
-    /// Keep-Alive 활성화
+    /// Reserved for compatibility. The direct client does not set TCP keep-alive.
     pub keep_alive: bool,
     /// User Agent
     pub user_agent: String,
-    /// Fetch Size
+    /// Reserved for compatibility. The direct client pulls all rows.
     pub fetch_size: usize,
 }
 
@@ -335,7 +336,7 @@ impl DriverConfigBuilder {
         self
     }
 
-    /// Keep-Alive 설정
+    /// Record the legacy keep-alive hint. It does not configure the socket.
     pub fn with_keep_alive(mut self, keep_alive: bool) -> Self {
         self.config.keep_alive = keep_alive;
         self
@@ -347,7 +348,7 @@ impl DriverConfigBuilder {
         self
     }
 
-    /// Fetch Size 설정
+    /// Record a fetch-size hint. The direct client pulls all rows.
     pub fn with_fetch_size(mut self, size: usize) -> Self {
         self.config.fetch_size = size;
         self

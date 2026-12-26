@@ -107,7 +107,8 @@ impl From<&str> for Bookmark {
 // SessionConfig - 세션 설정
 // ============================================================================
 
-/// 세션 설정
+/// Session options. The direct client forwards the database. Fetch size,
+/// access hints, bookmarks and impersonation are local settings only.
 #[derive(Debug, Clone)]
 pub struct SessionConfig {
     /// 데이터베이스 이름

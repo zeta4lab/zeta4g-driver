@@ -16,21 +16,12 @@
 //!
 //! tokio-stream 기반 비동기 리액티브 스트림
 //!
-//! # Example
+//! These utilities can wrap materialized records. Direct sessions buffer
+//! query results and do not provide a reactive Bolt API.
 //!
-//! ```ignore
-//! use zeta4g::driver::reactive::{ReactiveRecordStream, StreamExt};
-//!
-//! let stream = session.run_reactive("MATCH (n) RETURN n", None).await?;
-//!
-//! // 스트림 변환 및 필터링
-//! let filtered = stream
-//!     .filter(|r| r.get_int("age").map(|a| a > 18).unwrap_or(false))
-//!     .map(|r| r.get_string("name").unwrap_or_default())
-//!     .take(10);
-//!
-//! // 비동기 수집
-//! let names: Vec<String> = filtered.collect().await;
+//! ```rust
+//! use zeta4g_driver::driver::reactive::ReactiveRecordStream;
+//! let stream = ReactiveRecordStream::from_records(Vec::new());
 //! ```
 
 use std::collections::VecDeque;

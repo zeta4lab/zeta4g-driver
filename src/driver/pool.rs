@@ -53,9 +53,8 @@ use super::error::{DriverError, DriverResult};
 ///
 /// # 예시
 ///
-/// ```rust,ignore
-/// use zeta4g::driver::PoolConfig;
-/// use std::time::Duration;
+/// ```rust
+/// use zeta4g_driver::driver::PoolConfig;
 ///
 /// let config = PoolConfig {
 ///     max_size: 50,
@@ -598,8 +597,9 @@ impl ConnectionPool {
     ///
     /// # 예시
     ///
-    /// ```rust,ignore
-    /// let pool = ConnectionPool::with_auth(address, config, auth);
+    /// ```rust,no_run
+    /// # use zeta4g_driver::{driver::ConnectionPool, DriverResult};
+    /// # async fn example(pool: &ConnectionPool) -> DriverResult<()> {
     ///
     /// // 5개 연결 미리 생성
     /// let warmed = pool.warmup(5).await?;
@@ -607,6 +607,8 @@ impl ConnectionPool {
     ///
     /// // config 설정 사용 (warmup_size 또는 min_idle)
     /// let warmed = pool.warmup(0).await?;
+    /// # Ok(())
+    /// # }
     /// ```
     pub async fn warmup(&self, count: usize) -> DriverResult<usize> {
         if self.state.slots.is_closed() {

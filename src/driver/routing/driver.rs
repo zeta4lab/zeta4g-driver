@@ -53,7 +53,7 @@ pub struct RoutingDriver {
 impl RoutingDriver {
     /// 새 라우팅 드라이버 생성
     ///
-    /// URI 형식: `zeta4g://host1:port1,host2:port2,...`
+    /// Takes one initial address. For several addresses, use [`Self::with_routers`].
     pub fn new(uri: &str, auth: AuthToken) -> DriverResult<Self> {
         let config = DriverConfig::new(uri, auth)?;
         Self::with_config(config)

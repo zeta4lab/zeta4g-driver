@@ -35,7 +35,8 @@ use super::types::Value;
 // TransactionConfig - 트랜잭션 설정
 // ============================================================================
 
-/// 트랜잭션 설정
+/// Transaction settings retained for compatibility. The direct driver
+/// does not forward timeout or metadata to Base.
 #[derive(Debug, Clone, Default)]
 pub struct TransactionConfig {
     /// 타임아웃
