@@ -27,81 +27,57 @@
 //! - [`Record`] - Single row in a query result
 //! - [`Value`] - Type-safe representation of database values
 //!
-//! ## Quick Start
+//! ## Direct queries and transactions
+//!
+//! See the [crate example](crate) for configuration and connection setup.
+//! A session buffers the result of each query. End an explicit transaction
+//! with [`Transaction::commit`] or [`Transaction::rollback`].
 //!
 //! ```rust,no_run
-//! use zeta4g_driver::{Driver, AuthToken, SessionConfig};
+//! use zeta4g_driver::{params, DriverResult, Session};
 //!
-//! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-//! // Create driver
-//! let driver = Driver::new("bolt://localhost:7687", AuthToken::basic("zeta4g", "password"))?;
-//!
-//! // Create session
-//! let session = driver.session(SessionConfig::default())?;
-//!
-//! // Run query
-//! let result = session.run("MATCH (n) RETURN n LIMIT 10", None).await?;
-//! for record in result {
-//!     println!("{:?}", record);
+//! async fn query(session: &Session) -> DriverResult<i64> {
+//!     let mut tx = session.begin_transaction(None).await?;
+//!     let row = tx.run("RETURN $n AS n", Some(params! { "n" => 42 })).await?.single()?;
+//!     let n = row.get_int("n")?;
+//!     tx.rollback().await?;
+//!     Ok(n)
 //! }
-//!
-//! // Clean up
-//! session.close().await?;
-//! driver.close().await?;
-//! # Ok(())
-//! # }
 //! ```
 //!
-//! ## Transaction Example
-//!
-//! ```rust,no_run
-//! use zeta4g_driver::{Driver, AuthToken, SessionConfig};
-//! use std::collections::HashMap;
-//!
-//! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-//! # let driver = Driver::new("bolt://localhost:7687", AuthToken::basic("u", "p"))?;
-//! # let session = driver.session(SessionConfig::default())?;
-//! // Begin transaction
-//! let mut tx = session.begin_transaction(None).await?;
-//!
-//! // Execute queries within transaction
-//! tx.run("CREATE (n:Person {name: 'Alice'})", None).await?;
-//! tx.run("CREATE (n:Person {name: 'Bob'})", None).await?;
-//!
-//! // Commit transaction
-//! tx.commit().await?;
-//! # Ok(())
-//! # }
-//! ```
-//!
-//! ## Submodules
-//!
-//! - [`routing`] - Cluster routing support for high availability
-//! - [`reactive`] - Reactive stream support using tokio-stream
-//! - [`bolt`] - Low-level Bolt client implementation
+//! [`bolt`] provides the protocol client. [`reactive`] and [`routing`]
+//! are separate utilities outside the direct Base compatibility scope.
 
+#[cfg(test)]
+mod base_tests;
 pub mod bolt;
-pub mod reactive;
-pub mod routing;
+#[expect(
+    clippy::module_inception,
+    reason = "private implementation behind the public driver module"
+)]
 mod driver;
 mod error;
 mod pool;
+pub mod reactive;
 mod record;
+pub mod routing;
 mod session;
 mod transaction;
 mod types;
 
 // Re-exports
 pub use driver::{
-    AuthToken, Driver, DriverConfig, DriverConfigBuilder, DriverMetrics,
-    ServerAddress, ServerInfo, TrustStrategy,
+    AuthToken, Driver, DriverConfig, DriverConfigBuilder, DriverMetrics, ServerAddress, ServerInfo,
+    TrustStrategy,
 };
-pub use error::{DriverError, DriverResult, BoltError};
-pub use pool::{ConnectionPool, ConnectionState, PoolConfig, PoolConfigBuilder, PoolMetrics, PooledConnection};
+pub use error::{BoltError, DriverError, DriverResult};
+pub use pool::{
+    ConnectionPool, ConnectionState, PoolConfig, PoolConfigBuilder, PoolMetrics, PooledConnection,
+};
 pub use record::{Record, RecordStream};
 pub use session::{
-    AccessMode, Bookmark, Counters, InputPosition, Notification, Query,
-    QueryResult, QueryType, ResultSummary, Session, SessionConfig, SessionConfigBuilder,
+    AccessMode, Bookmark, Counters, InputPosition, Notification, Query, QueryResult, QueryType,
+    ResultSummary, Session, SessionConfig, SessionConfigBuilder,
 };
 pub use transaction::{Transaction, TransactionConfig, TransactionState};
 pub use types::{Duration, Node, Path, Point, Relationship, Value};

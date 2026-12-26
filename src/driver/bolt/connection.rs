@@ -17,15 +17,16 @@
 //! Handles TCP connection, handshake, and message framing.
 
 use bytes::BytesMut;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio_rustls::{rustls::pki_types::ServerName, TlsConnector};
 use tokio_util::codec::{Decoder, Encoder};
 
 use crate::bolt::codec::BoltResponseCodec;
-use crate::bolt::handshake::{BOLT_MAGIC, HANDSHAKE_RESPONSE_SIZE};
+use crate::bolt::handshake::{HandshakeError, BOLT_MAGIC, HANDSHAKE_RESPONSE_SIZE, HANDSHAKE_SIZE};
 use crate::bolt::{BoltError, BoltRequest, BoltResponse, BoltResult, BoltVersion};
 
-use super::SUPPORTED_VERSIONS;
+use super::PROPOSALS;
 
 /// Bolt connection state
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,12 +43,15 @@ pub enum BoltConnectionState {
     Closed,
 }
 
+trait BoltStream: AsyncRead + AsyncWrite + Unpin + Send + Sync {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send + Sync> BoltStream for T {}
+
 /// Client-side Bolt connection.
 ///
 /// Manages TCP connection, performs handshake, and handles message framing.
 pub struct BoltConnection {
-    /// TCP stream
-    stream: TcpStream,
+    /// All Bolt I/O goes through the same plaintext or verified TLS stream.
+    stream: Box<dyn BoltStream>,
     /// Response codec (decodes responses, encodes requests)
     codec: BoltResponseCodec,
     /// Read buffer
@@ -63,14 +67,34 @@ pub struct BoltConnection {
 }
 
 impl BoltConnection {
-    /// Connect to a Bolt server.
+    /// Connect over plaintext TCP to a host:port. For TLS use [`crate::Driver`].
     pub async fn connect(address: &str) -> BoltResult<Self> {
-        let stream = TcpStream::connect(address)
-            .await
-            .map_err(|e| BoltError::Connection(format!("Failed to connect to {}: {}", address, e)))?;
+        Self::connect_transport(address, None).await
+    }
+
+    pub(super) async fn connect_transport(
+        address: &str,
+        tls: Option<(&TlsConnector, &str)>,
+    ) -> BoltResult<Self> {
+        let stream = TcpStream::connect(address).await.map_err(|e| {
+            BoltError::Connection(format!("Failed to connect to {}: {}", address, e))
+        })?;
 
         // Enable TCP nodelay for lower latency
         stream.set_nodelay(true).ok();
+        let stream: Box<dyn BoltStream> = match tls {
+            None => Box::new(stream),
+            Some((connector, host)) => {
+                // Verify against the URI host, never its resolved address.
+                let name = ServerName::try_from(host.to_owned())
+                    .map_err(|_| BoltError::Connection("Invalid TLS server name".into()))?;
+                let tls_stream = connector
+                    .connect(name, stream)
+                    .await
+                    .map_err(|e| BoltError::Connection(format!("TLS handshake failed: {e}")))?;
+                Box::new(tls_stream)
+            }
+        };
 
         Ok(Self {
             stream,
@@ -87,6 +111,10 @@ impl BoltConnection {
     ///
     /// Sends magic number and version proposals, receives negotiated version.
     pub async fn handshake(&mut self) -> BoltResult<BoltVersion> {
+        self.handshake_with(PROPOSALS).await
+    }
+
+    pub(super) async fn handshake_with(&mut self, offers: [[u8; 4]; 4]) -> BoltResult<BoltVersion> {
         if self.state != BoltConnectionState::Connected {
             return Err(BoltError::Protocol(format!(
                 "Cannot handshake in state {:?}",
@@ -94,53 +122,26 @@ impl BoltConnection {
             )));
         }
 
-        // Build handshake message: magic (4 bytes) + 4 versions (16 bytes)
-        let mut handshake_buf = [0u8; 20];
-        handshake_buf[0..4].copy_from_slice(&BOLT_MAGIC);
-
-        // Write version proposals (4 bytes each, big-endian: 0x00_MM_mm_RR)
-        // where MM=major, mm=minor, RR=range
-        for (i, (major, minor)) in SUPPORTED_VERSIONS.iter().enumerate() {
-            let offset = 4 + i * 4;
-            handshake_buf[offset] = 0;      // reserved
-            handshake_buf[offset + 1] = *major;
-            handshake_buf[offset + 2] = *minor;
-            handshake_buf[offset + 3] = 0;  // range (0 for single version)
+        // I/O failure, cancellation or a rejected selection leaves the
+        // stream unusable. Only a complete, offered selection makes it ready.
+        self.state = BoltConnectionState::Failed;
+        let mut request = [0; HANDSHAKE_SIZE];
+        request[..4].copy_from_slice(&BOLT_MAGIC);
+        for (slot, offer) in request[4..].chunks_exact_mut(4).zip(offers) {
+            slot.copy_from_slice(&offer);
         }
-
-        // Send handshake
-        self.stream
-            .write_all(&handshake_buf)
-            .await
-            .map_err(|e| BoltError::Connection(format!("Handshake write failed: {}", e)))?;
-
-        // Read response (4 bytes)
-        let mut response = [0u8; HANDSHAKE_RESPONSE_SIZE];
-        self.stream
-            .read_exact(&mut response)
-            .await
-            .map_err(|e| BoltError::Connection(format!("Handshake read failed: {}", e)))?;
-
-        // Parse version response (format: 0x00_MM_mm_RR where MM=major, mm=minor, RR=range)
-        let major = response[1];
-        let minor = response[2];
-
-        if major == 0 && minor == 0 {
-            self.state = BoltConnectionState::Failed;
-            return Err(BoltError::Protocol(
-                "Server does not support any proposed Bolt version".to_string(),
-            ));
+        self.stream.write_all(&request).await?;
+        self.stream.flush().await?;
+        let mut response = [0; HANDSHAKE_RESPONSE_SIZE];
+        self.stream.read_exact(&mut response).await?;
+        if response == [0; 4] {
+            return Err(HandshakeError::NoCompatibleVersion.into());
         }
-
-        // Convert (major, minor) to BoltVersion
         let version = BoltVersion::from_bytes(response)
-            .ok_or_else(|| BoltError::Protocol(format!(
-                "Unsupported Bolt version: {}.{}",
-                major, minor
-            )))?;
+            .filter(|v| offers.iter().any(|offer| v.offered_by(*offer)))
+            .ok_or_else(|| BoltError::UnsupportedVersion(u32::from_be_bytes(response)))?;
         self.protocol_version = Some(version);
         self.state = BoltConnectionState::Ready;
-
         Ok(version)
     }
 
@@ -197,7 +198,9 @@ impl BoltConnection {
 
             if n == 0 {
                 self.state = BoltConnectionState::Closed;
-                return Err(BoltError::Connection("Connection closed by server".to_string()));
+                return Err(BoltError::Connection(
+                    "Connection closed by server".to_string(),
+                ));
             }
         }
     }
@@ -259,41 +262,27 @@ mod tests {
     #[test]
     fn test_connection_state() {
         assert_ne!(BoltConnectionState::Connected, BoltConnectionState::Ready);
-        assert_eq!(BoltConnectionState::Disconnected, BoltConnectionState::Disconnected);
+        assert_eq!(
+            BoltConnectionState::Disconnected,
+            BoltConnectionState::Disconnected
+        );
     }
 
-    #[test]
-    fn test_handshake_message_format() {
-        // Test that we build correct handshake message
-        // Format: 0x00_MM_mm_RR (big-endian) where MM=major, mm=minor, RR=range
-        let mut buf = [0u8; 20];
-        buf[0..4].copy_from_slice(&BOLT_MAGIC);
-
-        for (i, (major, minor)) in SUPPORTED_VERSIONS.iter().enumerate() {
-            let offset = 4 + i * 4;
-            buf[offset] = 0;      // reserved
-            buf[offset + 1] = *major;
-            buf[offset + 2] = *minor;
-            buf[offset + 3] = 0;  // range
-        }
-
-        // Verify magic
-        assert_eq!(&buf[0..4], &BOLT_MAGIC);
-
-        // Verify first version (5.0)
-        assert_eq!(buf[4], 0);   // reserved
-        assert_eq!(buf[5], 5);   // major
-        assert_eq!(buf[6], 0);   // minor
-        assert_eq!(buf[7], 0);   // range
-    }
-
-    #[test]
-    fn test_version_response_parsing() {
-        // Test parsing version response (format: 0x00_MM_mm_RR)
-        let response = [0u8, 4, 0, 0]; // Bolt 4.0 = [reserved, major, minor, range]
-        let major = response[1];
-        let minor = response[2];
-        assert_eq!(major, 4);
-        assert_eq!(minor, 0);
+    #[tokio::test]
+    async fn rejects_known_version_outside_offer() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut conn = BoltConnection::connect(&listener.local_addr().unwrap().to_string())
+            .await
+            .unwrap();
+        let (result, ()) = tokio::join!(
+            conn.handshake_with([[0, 0, 0, 5], [0; 4], [0; 4], [0; 4]]),
+            async {
+                let (mut peer, _) = listener.accept().await.unwrap();
+                peer.read_exact(&mut [0; 20]).await.unwrap();
+                peer.write_all(&[0, 0, 4, 4]).await.unwrap();
+            }
+        );
+        assert!(matches!(result, Err(BoltError::UnsupportedVersion(0x0404))));
+        assert_eq!(conn.state(), BoltConnectionState::Failed);
     }
 }

@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use crate::bolt::packstream::PackStreamValue;
+#[cfg(test)]
 use crate::bolt::BoltError;
 
 use super::error::{DriverError, DriverResult};
@@ -30,40 +31,12 @@ use super::record::Record;
 use super::session::{Query, QueryResult, ResultSummary};
 use super::types::Value;
 
-/// BoltError를 DriverError로 변환
-fn bolt_error_to_driver_error(err: BoltError) -> DriverError {
-    match err {
-        BoltError::Io(e) => DriverError::Connection(e.to_string()),
-        BoltError::Protocol(msg) => DriverError::Protocol(msg),
-        BoltError::Query(msg) => {
-            // "code: message" 형태인 경우 파싱
-            if let Some((code, message)) = msg.split_once(": ") {
-                DriverError::query(code, message)
-            } else {
-                DriverError::query("Neo.ClientError.Statement.ExecutionFailed", msg)
-            }
-        }
-        BoltError::Handshake(e) => DriverError::Protocol(format!("Handshake: {}", e)),
-        BoltError::PackStream(e) => DriverError::Protocol(format!("PackStream: {}", e)),
-        BoltError::Connection(msg) => DriverError::Connection(msg),
-        BoltError::Timeout => DriverError::timeout("Bolt operation timed out"),
-        BoltError::Authentication(msg) => DriverError::Authentication(msg),
-        BoltError::Transaction(msg) => DriverError::transaction(msg),
-        BoltError::InvalidState(msg) => DriverError::transaction(format!("Invalid state: {}", msg)),
-        BoltError::UnsupportedVersion(ver) => DriverError::Protocol(format!("Unsupported version: {}", ver)),
-        BoltError::MessageTooLarge { size, max } => {
-            DriverError::Protocol(format!("Message too large: {} bytes (max: {})", size, max))
-        }
-        BoltError::ConnectionClosed => DriverError::Connection("Connection closed".to_string()),
-        BoltError::ServerShutdown => DriverError::service_unavailable("Server shutdown"),
-    }
-}
-
 // ============================================================================
 // TransactionConfig - 트랜잭션 설정
 // ============================================================================
 
-/// 트랜잭션 설정
+/// Transaction settings retained for compatibility. The direct driver
+/// does not forward timeout or metadata to Base.
 #[derive(Debug, Clone, Default)]
 pub struct TransactionConfig {
     /// 타임아웃
@@ -162,7 +135,11 @@ impl Transaction {
             query = query.with_params(p);
         }
 
-        self.execute_query(&query).await
+        let result = self.execute_query(&query).await;
+        if result.is_err() {
+            self.state = TransactionState::Failed;
+        }
+        result
     }
 
     /// 커밋
@@ -231,10 +208,13 @@ impl Transaction {
 
     /// BEGIN 전송
     async fn send_begin(&mut self) -> DriverResult<()> {
-        let connection = self.connection.as_mut()
+        let connection = self
+            .connection
+            .as_mut()
             .ok_or_else(|| DriverError::transaction("No connection available"))?;
 
-        let bolt_client = connection.bolt_client_mut()
+        let bolt_client = connection
+            .bolt_client_mut()
             .ok_or_else(|| DriverError::transaction("No Bolt client available"))?;
 
         // 북마크 (추후 구현)
@@ -243,44 +223,50 @@ impl Transaction {
         bolt_client
             .begin(self.database.as_deref(), bookmarks)
             .await
-            .map_err(bolt_error_to_driver_error)
+            .map_err(DriverError::from)
     }
 
     /// COMMIT 전송
     async fn send_commit(&mut self) -> DriverResult<()> {
-        let connection = self.connection.as_mut()
+        let connection = self
+            .connection
+            .as_mut()
             .ok_or_else(|| DriverError::transaction("No connection available"))?;
 
-        let bolt_client = connection.bolt_client_mut()
+        let bolt_client = connection
+            .bolt_client_mut()
             .ok_or_else(|| DriverError::transaction("No Bolt client available"))?;
 
         bolt_client
             .commit()
             .await
             .map(|_| ()) // 북마크는 현재 무시
-            .map_err(bolt_error_to_driver_error)
+            .map_err(DriverError::from)
     }
 
     /// ROLLBACK 전송
     async fn send_rollback(&mut self) -> DriverResult<()> {
-        let connection = self.connection.as_mut()
+        let connection = self
+            .connection
+            .as_mut()
             .ok_or_else(|| DriverError::transaction("No connection available"))?;
 
-        let bolt_client = connection.bolt_client_mut()
+        let bolt_client = connection
+            .bolt_client_mut()
             .ok_or_else(|| DriverError::transaction("No Bolt client available"))?;
 
-        bolt_client
-            .rollback()
-            .await
-            .map_err(bolt_error_to_driver_error)
+        bolt_client.rollback().await.map_err(DriverError::from)
     }
 
     /// 쿼리 실행 (내부)
     async fn execute_query(&mut self, query: &Query) -> DriverResult<QueryResult> {
-        let connection = self.connection.as_mut()
+        let connection = self
+            .connection
+            .as_mut()
             .ok_or_else(|| DriverError::transaction("No connection available"))?;
 
-        let bolt_client = connection.bolt_client_mut()
+        let bolt_client = connection
+            .bolt_client_mut()
             .ok_or_else(|| DriverError::transaction("No Bolt client available"))?;
 
         // 파라미터 변환 (Value -> PackStreamValue)
@@ -294,7 +280,7 @@ impl Transaction {
         let bolt_result = bolt_client
             .run(&query.text, parameters, self.database.as_deref())
             .await
-            .map_err(bolt_error_to_driver_error)?;
+            .map_err(DriverError::from)?;
 
         // 결과 변환 (PackStreamValue -> Value)
         let keys = bolt_result.keys.clone();
@@ -343,18 +329,8 @@ impl std::fmt::Debug for Transaction {
     }
 }
 
-impl Drop for Transaction {
-    fn drop(&mut self) {
-        // 아직 활성 상태면 롤백 필요 (비동기라 여기서는 불가)
-        if self.state == TransactionState::Active {
-            // 경고: 트랜잭션이 명시적으로 커밋/롤백되지 않음
-            // 연결은 풀로 반환되지만, 서버 측 트랜잭션은 타임아웃됨
-            if let Some(conn) = self.connection.take() {
-                conn.return_to_pool();
-            }
-        }
-    }
-}
+// Dropping an unfinished transaction drops its checked-out connection.
+// Only a successful COMMIT or ROLLBACK can return it to the idle queue.
 
 // ============================================================================
 // UnmanagedTransaction - 비관리 트랜잭션
@@ -389,7 +365,8 @@ impl<'a> UnmanagedTransaction<'a> {
 /// 트랜잭션 작업 트레이트
 pub trait TransactionWork<T> {
     /// 작업 실행
-    fn execute(&self, tx: Transaction) -> impl std::future::Future<Output = DriverResult<T>> + Send;
+    fn execute(&self, tx: Transaction)
+        -> impl std::future::Future<Output = DriverResult<T>> + Send;
 }
 
 // ============================================================================
@@ -471,16 +448,17 @@ mod tests {
     #[tokio::test]
     async fn test_bolt_error_conversion() {
         // Test BoltError -> DriverError conversion
-        let bolt_io = BoltError::Io(std::io::Error::new(std::io::ErrorKind::Other, "test"));
-        let driver_err = bolt_error_to_driver_error(bolt_io);
+        let bolt_io = BoltError::Io(std::io::Error::other("test"));
+        let driver_err = DriverError::from(bolt_io);
         assert!(matches!(driver_err, DriverError::Connection(_)));
 
         let bolt_proto = BoltError::Protocol("test protocol".to_string());
-        let driver_err = bolt_error_to_driver_error(bolt_proto);
+        let driver_err = DriverError::from(bolt_proto);
         assert!(matches!(driver_err, DriverError::Protocol(_)));
 
-        let bolt_query = BoltError::Query("Neo.ClientError.Statement.SyntaxError: bad syntax".to_string());
-        let driver_err = bolt_error_to_driver_error(bolt_query);
+        let bolt_query =
+            BoltError::Query("Neo.ClientError.Statement.SyntaxError: bad syntax".to_string());
+        let driver_err = DriverError::from(bolt_query);
         if let DriverError::Query { code, message } = driver_err {
             assert_eq!(code, "Neo.ClientError.Statement.SyntaxError");
             assert_eq!(message, "bad syntax");
@@ -489,15 +467,15 @@ mod tests {
         }
 
         let bolt_timeout = BoltError::Timeout;
-        let driver_err = bolt_error_to_driver_error(bolt_timeout);
+        let driver_err = DriverError::from(bolt_timeout);
         assert!(matches!(driver_err, DriverError::Timeout { .. }));
 
         let bolt_auth = BoltError::Authentication("auth failed".to_string());
-        let driver_err = bolt_error_to_driver_error(bolt_auth);
+        let driver_err = DriverError::from(bolt_auth);
         assert!(matches!(driver_err, DriverError::Authentication(_)));
 
         let bolt_tx = BoltError::Transaction("tx failed".to_string());
-        let driver_err = bolt_error_to_driver_error(bolt_tx);
+        let driver_err = DriverError::from(bolt_tx);
         assert!(matches!(driver_err, DriverError::Transaction(_)));
     }
 
@@ -505,16 +483,7 @@ mod tests {
     #[tokio::test]
     #[ignore] // 실제 Bolt 서버 연결 필요
     async fn test_transaction_begin_with_server() {
-        // This test requires a running Bolt server
-        // Run with: cargo test --package zeta4g test_transaction_begin_with_server -- --ignored
-        use crate::driver::pool::ConnectionPool;
-        use crate::driver::driver::AuthToken;
-
-        let pool = ConnectionPool::with_auth(
-            ServerAddress::new("localhost", 7687),
-            crate::driver::pool::PoolConfig::default(),
-            AuthToken::None,
-        );
+        let pool = crate::driver::base_tests::pool(Default::default());
 
         let conn = pool.acquire().await.expect("Failed to acquire connection");
         let config = TransactionConfig::new();
@@ -533,19 +502,14 @@ mod tests {
     #[tokio::test]
     #[ignore] // 실제 Bolt 서버 연결 필요
     async fn test_transaction_commit_with_server() {
-        use crate::driver::pool::ConnectionPool;
-        use crate::driver::driver::AuthToken;
-
-        let pool = ConnectionPool::with_auth(
-            ServerAddress::new("localhost", 7687),
-            crate::driver::pool::PoolConfig::default(),
-            AuthToken::None,
-        );
+        let pool = crate::driver::base_tests::pool(Default::default());
 
         let conn = pool.acquire().await.expect("Failed to acquire connection");
         let config = TransactionConfig::new();
 
-        let tx = Transaction::begin(conn, config, None).await.expect("Failed to begin");
+        let tx = Transaction::begin(conn, config, None)
+            .await
+            .expect("Failed to begin");
         let result = tx.commit().await;
 
         assert!(result.is_ok());
@@ -554,19 +518,14 @@ mod tests {
     #[tokio::test]
     #[ignore] // 실제 Bolt 서버 연결 필요
     async fn test_transaction_rollback_with_server() {
-        use crate::driver::pool::ConnectionPool;
-        use crate::driver::driver::AuthToken;
-
-        let pool = ConnectionPool::with_auth(
-            ServerAddress::new("localhost", 7687),
-            crate::driver::pool::PoolConfig::default(),
-            AuthToken::None,
-        );
+        let pool = crate::driver::base_tests::pool(Default::default());
 
         let conn = pool.acquire().await.expect("Failed to acquire connection");
         let config = TransactionConfig::new();
 
-        let tx = Transaction::begin(conn, config, None).await.expect("Failed to begin");
+        let tx = Transaction::begin(conn, config, None)
+            .await
+            .expect("Failed to begin");
         let result = tx.rollback().await;
 
         assert!(result.is_ok());
@@ -575,19 +534,14 @@ mod tests {
     #[tokio::test]
     #[ignore] // 실제 Bolt 서버 연결 필요
     async fn test_transaction_run_with_server() {
-        use crate::driver::pool::ConnectionPool;
-        use crate::driver::driver::AuthToken;
-
-        let pool = ConnectionPool::with_auth(
-            ServerAddress::new("localhost", 7687),
-            crate::driver::pool::PoolConfig::default(),
-            AuthToken::None,
-        );
+        let pool = crate::driver::base_tests::pool(Default::default());
 
         let conn = pool.acquire().await.expect("Failed to acquire connection");
         let config = TransactionConfig::new();
 
-        let mut tx = Transaction::begin(conn, config, None).await.expect("Failed to begin");
+        let mut tx = Transaction::begin(conn, config, None)
+            .await
+            .expect("Failed to begin");
         let result = tx.run("RETURN 1 AS n", None).await;
 
         assert!(result.is_ok());
@@ -602,22 +556,16 @@ mod tests {
     #[tokio::test]
     #[ignore] // 실제 Bolt 서버 연결 필요
     async fn test_transaction_close_with_server() {
-        use crate::driver::pool::ConnectionPool;
-        use crate::driver::driver::AuthToken;
-
-        let pool = ConnectionPool::with_auth(
-            ServerAddress::new("localhost", 7687),
-            crate::driver::pool::PoolConfig::default(),
-            AuthToken::None,
-        );
+        let pool = crate::driver::base_tests::pool(Default::default());
 
         let conn = pool.acquire().await.expect("Failed to acquire connection");
         let config = TransactionConfig::new();
 
-        let tx = Transaction::begin(conn, config, None).await.expect("Failed to begin");
+        let tx = Transaction::begin(conn, config, None)
+            .await
+            .expect("Failed to begin");
         let result = tx.close().await;
 
         assert!(result.is_ok());
     }
 }
-

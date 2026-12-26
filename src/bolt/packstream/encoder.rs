@@ -344,10 +344,8 @@ mod tests {
     #[test]
     fn test_encode_float() {
         let mut enc = PackStreamEncoder::new();
-        enc.encode_float(3.14);
-        let bytes = enc.as_bytes();
-        assert_eq!(bytes[0], 0xC1);
-        assert_eq!(bytes.len(), 9);
+        enc.encode_float(3.25);
+        assert_eq!(enc.as_bytes(), &[0xC1, 0x40, 0x0A, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]
@@ -445,16 +443,14 @@ mod tests {
 
     #[test]
     fn test_encode_nested() {
-        let value = PackStreamValue::List(vec![
-            PackStreamValue::Map({
-                let mut m = HashMap::new();
-                m.insert("x".to_string(), PackStreamValue::Integer(1));
-                m
-            }),
-        ]);
+        let value = PackStreamValue::List(vec![PackStreamValue::Map({
+            let mut m = HashMap::new();
+            m.insert("x".to_string(), PackStreamValue::Integer(1));
+            m
+        })]);
         let mut enc = PackStreamEncoder::new();
         enc.encode(&value).unwrap();
         // Should not panic
-        assert!(enc.len() > 0);
+        assert!(!enc.is_empty());
     }
 }

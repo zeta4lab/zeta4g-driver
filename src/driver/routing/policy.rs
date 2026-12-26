@@ -438,7 +438,10 @@ mod tests {
         assert!(matches!(selector1.policy(), RoutingPolicy::RoundRobin));
 
         let selector2 = ServerSelector::least_connections();
-        assert!(matches!(selector2.policy(), RoutingPolicy::LeastConnections));
+        assert!(matches!(
+            selector2.policy(),
+            RoutingPolicy::LeastConnections
+        ));
 
         let selector3 = ServerSelector::random();
         assert!(matches!(selector3.policy(), RoutingPolicy::Random));

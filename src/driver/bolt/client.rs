@@ -21,12 +21,12 @@ use std::collections::HashMap;
 use crate::bolt::message::AuthToken as BoltAuthToken;
 use crate::bolt::packstream::PackStreamValue;
 use crate::bolt::{
-    BeginMessage, BoltError, BoltRequest, BoltResponse, BoltResult, BoltVersion,
-    HelloMessage, PullMessage, RouteMessage, RunMessage,
+    BeginMessage, BoltError, BoltRequest, BoltResponse, BoltResult, BoltVersion, HelloMessage,
+    LogonMessage, PullMessage, RouteMessage, RunMessage, SuccessMessage,
 };
 
-use super::connection::BoltConnection;
 use super::super::driver::ServerAddress;
+use super::connection::BoltConnection;
 use super::CLIENT_USER_AGENT;
 
 /// Bolt client state
@@ -45,7 +45,7 @@ pub enum BoltClientState {
 }
 
 /// Query result from a RUN + PULL sequence
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct BoltQueryResult {
     /// Column names (keys)
     pub keys: Vec<String>,
@@ -61,20 +61,6 @@ pub struct BoltQueryResult {
     pub database: Option<String>,
     /// Has more results?
     pub has_more: bool,
-}
-
-impl Default for BoltQueryResult {
-    fn default() -> Self {
-        Self {
-            keys: Vec::new(),
-            records: Vec::new(),
-            stats: None,
-            bookmark: None,
-            server: None,
-            database: None,
-            has_more: false,
-        }
-    }
 }
 
 /// Routing information from ROUTE response
@@ -99,7 +85,8 @@ impl RoutingInfo {
         let rt = metadata.get("rt")?.as_map()?;
 
         // Parse TTL
-        let ttl = rt.get("ttl")
+        let ttl = rt
+            .get("ttl")
             .and_then(|v| v.as_int())
             .map(|t| t as u64)
             .unwrap_or(300);
@@ -119,12 +106,14 @@ impl RoutingInfo {
         for server in servers_list {
             if let PackStreamValue::Map(server_map) = server {
                 // Get role
-                let role = server_map.get("role")
+                let role = server_map
+                    .get("role")
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
 
                 // Get addresses and parse them
-                let parsed_addrs: Vec<ServerAddress> = server_map.get("addresses")
+                let parsed_addrs: Vec<ServerAddress> = server_map
+                    .get("addresses")
                     .and_then(|v| {
                         if let PackStreamValue::List(list) = v {
                             Some(list)
@@ -135,9 +124,7 @@ impl RoutingInfo {
                     .map(|addresses| {
                         addresses
                             .iter()
-                            .filter_map(|a| {
-                                a.as_str().and_then(|s| parse_server_address(s))
-                            })
+                            .filter_map(|a| a.as_str().and_then(parse_server_address))
                             .collect()
                     })
                     .unwrap_or_default();
@@ -152,9 +139,7 @@ impl RoutingInfo {
         }
 
         // Parse database name
-        let database = rt.get("db")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+        let database = rt.get("db").and_then(|v| v.as_str()).map(|s| s.to_string());
 
         Some(Self {
             ttl,
@@ -194,7 +179,7 @@ fn parse_server_address(s: &str) -> Option<ServerAddress> {
 /// High-level Bolt client.
 ///
 /// Wraps a BoltConnection and provides a convenient API for:
-/// - Authentication (HELLO)
+/// - Authentication (HELLO, plus LOGON from Bolt 5.1)
 /// - Query execution (RUN + PULL)
 /// - Transaction management (BEGIN, COMMIT, ROLLBACK)
 pub struct BoltClient {
@@ -215,44 +200,80 @@ impl BoltClient {
     ///
     /// This performs TCP connection and handshake, but not authentication.
     pub async fn connect(address: &str) -> BoltResult<Self> {
-        let mut connection = BoltConnection::connect(address).await?;
+        Self::connect_transport(address, None).await
+    }
+
+    pub(crate) async fn connect_transport(
+        address: &str,
+        tls: Option<(&tokio_rustls::TlsConnector, &str)>,
+    ) -> BoltResult<Self> {
+        let mut connection = BoltConnection::connect_transport(address, tls).await?;
         connection.handshake().await?;
 
-        Ok(Self {
+        Ok(Self::negotiated(connection))
+    }
+
+    fn negotiated(connection: BoltConnection) -> Self {
+        Self {
             connection,
             state: BoltClientState::Disconnected,
             server_agent: None,
             connection_id: None,
             database: None,
-        })
+        }
     }
 
-    /// Authenticate with the server using HELLO.
-    pub async fn hello(
+    /// Authenticate with HELLO and, for Bolt 5.1 and later, LOGON.
+    pub async fn hello(&mut self, auth: Option<BoltAuthToken>) -> BoltResult<()> {
+        self.hello_with_agent(auth.unwrap_or_else(BoltAuthToken::none), CLIENT_USER_AGENT)
+            .await
+    }
+
+    pub(crate) async fn hello_with_agent(
         &mut self,
-        auth: Option<BoltAuthToken>,
+        auth: BoltAuthToken,
+        agent: &str,
     ) -> BoltResult<()> {
-        let auth_token = auth.unwrap_or_else(BoltAuthToken::none);
-        let hello = HelloMessage::new(CLIENT_USER_AGENT).with_auth(auth_token);
-        let request = BoltRequest::Hello(hello);
+        if self.state != BoltClientState::Disconnected {
+            return Err(BoltError::InvalidState("HELLO already attempted".into()));
+        }
+        let version = self
+            .protocol_version()
+            .ok_or_else(|| BoltError::InvalidState("Missing Bolt handshake".into()))?;
+        self.state = BoltClientState::Failed;
+        let mut hello = HelloMessage::new(agent);
+        if version >= BoltVersion::V5_3 {
+            let product = PackStreamValue::String(CLIENT_USER_AGENT.into());
+            hello.extra.insert(
+                "bolt_agent".into(),
+                PackStreamValue::Map(HashMap::from([("product".into(), product)])),
+            );
+        }
+        let logon = if version.supports_logon() {
+            Some(LogonMessage::new(auth))
+        } else {
+            hello.auth = Some(auth);
+            None
+        };
+        let metadata = self.login_step(BoltRequest::Hello(hello)).await?;
+        if let Some(logon) = logon {
+            self.login_step(BoltRequest::Logon(logon)).await?;
+        }
+        self.server_agent = metadata.server().map(String::from);
+        self.connection_id = metadata.connection_id().map(String::from);
+        self.state = BoltClientState::Ready;
+        Ok(())
+    }
 
-        let response = self.connection.request(request).await?;
-
-        match response {
-            BoltResponse::Success(success) => {
-                self.server_agent = success.server().map(String::from);
-                self.connection_id = success.connection_id().map(String::from);
-                self.state = BoltClientState::Ready;
-                Ok(())
-            }
-            BoltResponse::Failure(failure) => {
-                self.state = BoltClientState::Failed;
-                Err(BoltError::Query(format!(
-                    "{}: {}",
-                    failure.code, failure.message
-                )))
-            }
-            _ => Err(BoltError::Protocol("Unexpected response to HELLO".to_string())),
+    async fn login_step(&mut self, request: BoltRequest) -> BoltResult<SuccessMessage> {
+        let name = request.name();
+        match self.connection.request(request).await? {
+            BoltResponse::Success(metadata) => Ok(metadata),
+            // A server error may echo credentials. Never include the response body.
+            BoltResponse::Failure(_) => Err(BoltError::Authentication(format!("{name} rejected"))),
+            _ => Err(BoltError::Protocol(format!(
+                "Unexpected response to {name}"
+            ))),
         }
     }
 
@@ -272,8 +293,11 @@ impl BoltClient {
 
         // Build RUN message
         let mut run = RunMessage::new(query).with_parameters(parameters);
-        if let Some(db) = database.or(self.database.as_deref()) {
-            run = run.with_database(db);
+        // Inside a transaction the database is fixed by BEGIN.
+        if !in_transaction {
+            if let Some(db) = database.or(self.database.as_deref()) {
+                run = run.with_database(db);
+            }
         }
 
         // Send RUN
@@ -295,7 +319,9 @@ impl BoltClient {
                 )));
             }
             _ => {
-                return Err(BoltError::Protocol("Unexpected response to RUN".to_string()));
+                return Err(BoltError::Protocol(
+                    "Unexpected response to RUN".to_string(),
+                ));
             }
         }
 
@@ -333,7 +359,9 @@ impl BoltClient {
                     )));
                 }
                 _ => {
-                    return Err(BoltError::Protocol("Unexpected response during PULL".to_string()));
+                    return Err(BoltError::Protocol(
+                        "Unexpected response during PULL".to_string(),
+                    ));
                 }
             }
         }
@@ -368,7 +396,9 @@ impl BoltClient {
                     failure.code, failure.message
                 )))
             }
-            _ => Err(BoltError::Protocol("Unexpected response to BEGIN".to_string())),
+            _ => Err(BoltError::Protocol(
+                "Unexpected response to BEGIN".to_string(),
+            )),
         }
     }
 
@@ -392,7 +422,9 @@ impl BoltClient {
                     failure.code, failure.message
                 )))
             }
-            _ => Err(BoltError::Protocol("Unexpected response to COMMIT".to_string())),
+            _ => Err(BoltError::Protocol(
+                "Unexpected response to COMMIT".to_string(),
+            )),
         }
     }
 
@@ -416,7 +448,9 @@ impl BoltClient {
                     failure.code, failure.message
                 )))
             }
-            _ => Err(BoltError::Protocol("Unexpected response to ROLLBACK".to_string())),
+            _ => Err(BoltError::Protocol(
+                "Unexpected response to ROLLBACK".to_string(),
+            )),
         }
     }
 
@@ -431,13 +465,13 @@ impl BoltClient {
                 self.state = BoltClientState::Ready;
                 Ok(())
             }
-            BoltResponse::Failure(failure) => {
-                Err(BoltError::Query(format!(
-                    "{}: {}",
-                    failure.code, failure.message
-                )))
-            }
-            _ => Err(BoltError::Protocol("Unexpected response to RESET".to_string())),
+            BoltResponse::Failure(failure) => Err(BoltError::Query(format!(
+                "{}: {}",
+                failure.code, failure.message
+            ))),
+            _ => Err(BoltError::Protocol(
+                "Unexpected response to RESET".to_string(),
+            )),
         }
     }
 
@@ -460,15 +494,17 @@ impl BoltClient {
         route_msg.bookmarks = bookmarks;
 
         // Send ROUTE request
-        let response = self.connection.request(BoltRequest::Route(route_msg)).await?;
+        let response = self
+            .connection
+            .request(BoltRequest::Route(route_msg))
+            .await?;
 
         match response {
             BoltResponse::Success(success) => {
                 // Parse routing info from SUCCESS metadata
-                RoutingInfo::from_success(&success.metadata)
-                    .ok_or_else(|| BoltError::Protocol(
-                        "Invalid routing table in ROUTE response".to_string()
-                    ))
+                RoutingInfo::from_success(&success.metadata).ok_or_else(|| {
+                    BoltError::Protocol("Invalid routing table in ROUTE response".to_string())
+                })
             }
             BoltResponse::Failure(failure) => {
                 self.state = BoltClientState::Failed;
@@ -477,7 +513,9 @@ impl BoltClient {
                     failure.code, failure.message
                 )))
             }
-            _ => Err(BoltError::Protocol("Unexpected response to ROUTE".to_string())),
+            _ => Err(BoltError::Protocol(
+                "Unexpected response to ROUTE".to_string(),
+            )),
         }
     }
 
@@ -529,12 +567,12 @@ impl BoltClient {
             BoltClientState::Disconnected => {
                 Err(BoltError::Protocol("Not authenticated".to_string()))
             }
-            BoltClientState::Failed => {
-                Err(BoltError::Protocol("Connection failed, needs reset".to_string()))
-            }
-            BoltClientState::Streaming => {
-                Err(BoltError::Protocol("Currently streaming results".to_string()))
-            }
+            BoltClientState::Failed => Err(BoltError::Protocol(
+                "Connection failed, needs reset".to_string(),
+            )),
+            BoltClientState::Streaming => Err(BoltError::Protocol(
+                "Currently streaming results".to_string(),
+            )),
         }
     }
 }
@@ -555,10 +593,37 @@ impl std::fmt::Debug for BoltClient {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    #[ignore = "requires disposable Base with plaintext on loopback"]
+    async fn base_exact_versions() -> BoltResult<()> {
+        use crate::driver::{base_tests, bolt::to_bolt_auth};
+        let addr = base_tests::address().to_socket_addr();
+        for v in BoltVersion::ALL {
+            let mut conn = BoltConnection::connect(&addr).await?;
+            let selected = conn
+                .handshake_with([v.to_bytes(), [0; 4], [0; 4], [0; 4]])
+                .await?;
+            assert_eq!(selected, v);
+            let mut client = BoltClient::negotiated(conn);
+            client
+                .hello(Some(to_bolt_auth(&base_tests::auth())))
+                .await?;
+            let params = HashMap::from([("n".into(), PackStreamValue::Integer(42))]);
+            let row = client.run("RETURN $n AS n", params, None).await?;
+            assert_eq!(row.keys, ["n"]);
+            assert_eq!(row.records, [vec![PackStreamValue::Integer(42)]]);
+            client.close().await?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn test_client_state() {
         assert_ne!(BoltClientState::Ready, BoltClientState::Disconnected);
-        assert_eq!(BoltClientState::InTransaction, BoltClientState::InTransaction);
+        assert_eq!(
+            BoltClientState::InTransaction,
+            BoltClientState::InTransaction
+        );
     }
 
     #[test]
@@ -602,30 +667,50 @@ mod tests {
         rt.insert("ttl".to_string(), PackStreamValue::Integer(600));
 
         let mut router_entry = HashMap::new();
-        router_entry.insert("role".to_string(), PackStreamValue::String("ROUTE".to_string()));
-        router_entry.insert("addresses".to_string(), PackStreamValue::List(vec![
-            PackStreamValue::String("router1:7687".to_string()),
-        ]));
+        router_entry.insert(
+            "role".to_string(),
+            PackStreamValue::String("ROUTE".to_string()),
+        );
+        router_entry.insert(
+            "addresses".to_string(),
+            PackStreamValue::List(vec![PackStreamValue::String("router1:7687".to_string())]),
+        );
 
         let mut writer_entry = HashMap::new();
-        writer_entry.insert("role".to_string(), PackStreamValue::String("WRITE".to_string()));
-        writer_entry.insert("addresses".to_string(), PackStreamValue::List(vec![
-            PackStreamValue::String("writer1:7687".to_string()),
-        ]));
+        writer_entry.insert(
+            "role".to_string(),
+            PackStreamValue::String("WRITE".to_string()),
+        );
+        writer_entry.insert(
+            "addresses".to_string(),
+            PackStreamValue::List(vec![PackStreamValue::String("writer1:7687".to_string())]),
+        );
 
         let mut reader_entry = HashMap::new();
-        reader_entry.insert("role".to_string(), PackStreamValue::String("READ".to_string()));
-        reader_entry.insert("addresses".to_string(), PackStreamValue::List(vec![
-            PackStreamValue::String("reader1:7687".to_string()),
-            PackStreamValue::String("reader2:7687".to_string()),
-        ]));
+        reader_entry.insert(
+            "role".to_string(),
+            PackStreamValue::String("READ".to_string()),
+        );
+        reader_entry.insert(
+            "addresses".to_string(),
+            PackStreamValue::List(vec![
+                PackStreamValue::String("reader1:7687".to_string()),
+                PackStreamValue::String("reader2:7687".to_string()),
+            ]),
+        );
 
-        rt.insert("servers".to_string(), PackStreamValue::List(vec![
-            PackStreamValue::Map(router_entry),
-            PackStreamValue::Map(writer_entry),
-            PackStreamValue::Map(reader_entry),
-        ]));
-        rt.insert("db".to_string(), PackStreamValue::String("zeta4g".to_string()));
+        rt.insert(
+            "servers".to_string(),
+            PackStreamValue::List(vec![
+                PackStreamValue::Map(router_entry),
+                PackStreamValue::Map(writer_entry),
+                PackStreamValue::Map(reader_entry),
+            ]),
+        );
+        rt.insert(
+            "db".to_string(),
+            PackStreamValue::String("zeta4g".to_string()),
+        );
 
         let mut metadata = HashMap::new();
         metadata.insert("rt".to_string(), PackStreamValue::Map(rt));

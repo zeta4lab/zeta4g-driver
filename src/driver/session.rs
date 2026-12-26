@@ -17,9 +17,9 @@
 //! 세션 관리
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
-use std::future::Future;
 
 use parking_lot::RwLock;
 
@@ -107,7 +107,8 @@ impl From<&str> for Bookmark {
 // SessionConfig - 세션 설정
 // ============================================================================
 
-/// 세션 설정
+/// Session options. The direct client forwards the database. Fetch size,
+/// access hints, bookmarks and impersonation are local settings only.
 #[derive(Debug, Clone)]
 pub struct SessionConfig {
     /// 데이터베이스 이름
@@ -571,21 +572,27 @@ impl Session {
     }
 
     /// 쿼리 실행 (내부)
-    async fn execute_query(&self, conn: &mut PooledConnection, query: &Query) -> DriverResult<QueryResult> {
+    async fn execute_query(
+        &self,
+        conn: &mut PooledConnection,
+        query: &Query,
+    ) -> DriverResult<QueryResult> {
         // BoltClient로 실제 쿼리 실행
-        let client = conn.bolt_client_mut()
+        let client = conn
+            .bolt_client_mut()
             .ok_or_else(|| DriverError::connection("No Bolt connection available"))?;
 
         // 파라미터 변환
-        let parameters: HashMap<String, PackStreamValue> = query.parameters
+        let parameters: HashMap<String, PackStreamValue> = query
+            .parameters
             .iter()
             .map(|(k, v)| (k.clone(), v.clone().into()))
             .collect();
 
         // 쿼리 실행
-        let bolt_result = client.run(&query.text, parameters, self.config.database.as_deref())
-            .await
-            .map_err(|e| DriverError::query("QueryExecutionError", format!("{}", e)))?;
+        let bolt_result = client
+            .run(&query.text, parameters, self.config.database.as_deref())
+            .await?;
 
         // 북마크 업데이트
         if let Some(bookmark_str) = &bolt_result.bookmark {
@@ -597,7 +604,8 @@ impl Session {
         let keys = bolt_result.keys.clone();
 
         // Record 변환
-        let records: Vec<Record> = bolt_result.records
+        let records: Vec<Record> = bolt_result
+            .records
             .into_iter()
             .map(|fields| {
                 let values: Vec<Value> = fields.into_iter().map(Into::into).collect();
@@ -606,21 +614,55 @@ impl Session {
             .collect();
 
         // Summary 생성
-        let counters = bolt_result.stats.map(|stats| {
-            Counters {
-                nodes_created: stats.get("nodes-created").and_then(|v| v.as_int()).unwrap_or(0),
-                nodes_deleted: stats.get("nodes-deleted").and_then(|v| v.as_int()).unwrap_or(0),
-                relationships_created: stats.get("relationships-created").and_then(|v| v.as_int()).unwrap_or(0),
-                relationships_deleted: stats.get("relationships-deleted").and_then(|v| v.as_int()).unwrap_or(0),
-                properties_set: stats.get("properties-set").and_then(|v| v.as_int()).unwrap_or(0),
-                labels_added: stats.get("labels-added").and_then(|v| v.as_int()).unwrap_or(0),
-                labels_removed: stats.get("labels-removed").and_then(|v| v.as_int()).unwrap_or(0),
-                indexes_added: stats.get("indexes-added").and_then(|v| v.as_int()).unwrap_or(0),
-                indexes_removed: stats.get("indexes-removed").and_then(|v| v.as_int()).unwrap_or(0),
-                constraints_added: stats.get("constraints-added").and_then(|v| v.as_int()).unwrap_or(0),
-                constraints_removed: stats.get("constraints-removed").and_then(|v| v.as_int()).unwrap_or(0),
-            }
-        }).unwrap_or_default();
+        let counters = bolt_result
+            .stats
+            .map(|stats| Counters {
+                nodes_created: stats
+                    .get("nodes-created")
+                    .and_then(|v| v.as_int())
+                    .unwrap_or(0),
+                nodes_deleted: stats
+                    .get("nodes-deleted")
+                    .and_then(|v| v.as_int())
+                    .unwrap_or(0),
+                relationships_created: stats
+                    .get("relationships-created")
+                    .and_then(|v| v.as_int())
+                    .unwrap_or(0),
+                relationships_deleted: stats
+                    .get("relationships-deleted")
+                    .and_then(|v| v.as_int())
+                    .unwrap_or(0),
+                properties_set: stats
+                    .get("properties-set")
+                    .and_then(|v| v.as_int())
+                    .unwrap_or(0),
+                labels_added: stats
+                    .get("labels-added")
+                    .and_then(|v| v.as_int())
+                    .unwrap_or(0),
+                labels_removed: stats
+                    .get("labels-removed")
+                    .and_then(|v| v.as_int())
+                    .unwrap_or(0),
+                indexes_added: stats
+                    .get("indexes-added")
+                    .and_then(|v| v.as_int())
+                    .unwrap_or(0),
+                indexes_removed: stats
+                    .get("indexes-removed")
+                    .and_then(|v| v.as_int())
+                    .unwrap_or(0),
+                constraints_added: stats
+                    .get("constraints-added")
+                    .and_then(|v| v.as_int())
+                    .unwrap_or(0),
+                constraints_removed: stats
+                    .get("constraints-removed")
+                    .and_then(|v| v.as_int())
+                    .unwrap_or(0),
+            })
+            .unwrap_or_default();
 
         let summary = ResultSummary {
             query: Some(query.clone()),
@@ -759,7 +801,10 @@ mod tests {
 
         assert_eq!(query.text, "MATCH (n) RETURN n");
         assert_eq!(query.parameters.len(), 2);
-        assert_eq!(query.parameters.get("name"), Some(&Value::String("Alice".into())));
+        assert_eq!(
+            query.parameters.get("name"),
+            Some(&Value::String("Alice".into()))
+        );
         assert_eq!(query.parameters.get("age"), Some(&Value::Integer(30)));
     }
 

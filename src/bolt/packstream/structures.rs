@@ -364,14 +364,15 @@ impl PackStreamDate {
             .ok_or_else(|| PackStreamError::InvalidStructure("expected Date structure".into()))?;
 
         if s.tag != DATE_TAG {
-            return Err(PackStreamError::InvalidStructure("expected Date tag".into()));
+            return Err(PackStreamError::InvalidStructure(
+                "expected Date tag".into(),
+            ));
         }
 
-        let days = s
-            .fields
-            .first()
-            .and_then(|v| v.as_int())
-            .ok_or_else(|| PackStreamError::InvalidStructure("Date requires days field".into()))?;
+        let days =
+            s.fields.first().and_then(|v| v.as_int()).ok_or_else(|| {
+                PackStreamError::InvalidStructure("Date requires days field".into())
+            })?;
 
         Ok(Self { days })
     }
@@ -656,13 +657,7 @@ mod tests {
 
     #[test]
     fn test_relationship_to_value() {
-        let rel = PackStreamRelationship::new(
-            1,
-            10,
-            20,
-            "KNOWS".to_string(),
-            HashMap::new(),
-        );
+        let rel = PackStreamRelationship::new(1, 10, 20, "KNOWS".to_string(), HashMap::new());
         let value = rel.to_value();
 
         if let PackStreamValue::Structure(s) = value {

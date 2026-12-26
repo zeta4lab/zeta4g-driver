@@ -106,65 +106,20 @@ impl Handshake {
 
     /// Negotiate the best version from client proposals.
     fn negotiate_version(&self, client_versions: &[u32; 4]) -> Result<BoltVersion, HandshakeError> {
-        // Client sends versions in order of preference (highest first)
-        // We iterate through client's preferences and find first one we support
-        for &client_version in client_versions {
-            // Skip empty slots (0x00000000)
-            if client_version == 0 {
-                continue;
-            }
-
-            // Check if we support this version
-            if let Some(version) = BoltVersion::from_u32(client_version) {
-                if self.supported_versions.contains(&version) {
-                    return Ok(version);
-                }
-            }
-
-            // Handle version ranges (Bolt 4.x allows minor version ranges)
-            // Format: 0x00MM_mmRR where MM=major, mm=minor, RR=range
-            // For example, 0x0004_0302 means 4.3 with range 2 (supports 4.3, 4.2, 4.1)
-            if let Some(version) = self.try_negotiate_range(client_version) {
+        // The first compatible proposal wins. Within a range pick the
+        // highest supported minor, regardless of the server list order.
+        for proposal in client_versions {
+            if let Some(version) = self
+                .supported_versions
+                .iter()
+                .copied()
+                .filter(|v| v.offered_by(proposal.to_be_bytes()))
+                .max()
+            {
                 return Ok(version);
             }
         }
-
         Err(HandshakeError::NoCompatibleVersion)
-    }
-
-    /// Try to negotiate a version from a range specification.
-    ///
-    /// Bolt version range format (bytes in network order):
-    /// - [reserved, major, minor, range]
-    /// - As u32 big-endian: 0x00_MM_mm_RR where:
-    ///   - MM = major version
-    ///   - mm = minor version
-    ///   - RR = range (how many minor versions back to support)
-    ///
-    /// Example: 0x00040302 = major=4, minor=3, range=2 -> Bolt 4.3 supporting 4.3, 4.2, 4.1
-    fn try_negotiate_range(&self, version_spec: u32) -> Option<BoltVersion> {
-        // Parse format: 0x00_MM_mm_RR (big-endian)
-        let major = ((version_spec >> 16) & 0xFF) as u16;
-        let minor = ((version_spec >> 8) & 0xFF) as u16;
-        let range = (version_spec & 0xFF) as u16;
-
-        // Range of 0 means exact version only
-        if range == 0 {
-            return None;
-        }
-
-        // Try versions from minor down to (minor - range)
-        for m in (minor.saturating_sub(range)..=minor).rev() {
-            // Construct version value in our internal format: 0x00_MM_00_mm
-            let version_value = ((major as u32) << 16) | (m as u32);
-            if let Some(version) = BoltVersion::from_u32(version_value) {
-                if self.supported_versions.contains(&version) {
-                    return Some(version);
-                }
-            }
-        }
-
-        None
     }
 
     /// Generate the server response bytes.
@@ -187,7 +142,8 @@ impl Default for Handshake {
 /// Build a client handshake message.
 ///
 /// This is mainly useful for testing.
-pub fn build_client_handshake(versions: &[BoltVersion]) -> [u8; 20] {
+#[cfg(test)]
+fn build_client_handshake(versions: &[BoltVersion]) -> [u8; 20] {
     let mut data = [0u8; 20];
 
     // Magic number
@@ -276,10 +232,10 @@ mod tests {
     fn test_generate_response_success() {
         let result = Ok(HandshakeResult {
             version: BoltVersion::V4_3,
-            client_versions: [0x0004_0003, 0, 0, 0],
+            client_versions: [0x0304, 0, 0, 0],
         });
         let response = Handshake::generate_response(&result);
-        assert_eq!(response, [0x00, 0x04, 0x00, 0x03]);
+        assert_eq!(response, [0, 0, 3, 4]);
     }
 
     #[test]
@@ -292,15 +248,16 @@ mod tests {
 
     #[test]
     fn test_build_client_handshake() {
-        let data = build_client_handshake(&[BoltVersion::V5_0, BoltVersion::V4_4, BoltVersion::V4_3]);
+        let data =
+            build_client_handshake(&[BoltVersion::V5_0, BoltVersion::V4_4, BoltVersion::V4_3]);
 
         // Check magic
         assert_eq!(&data[0..4], &BOLT_MAGIC);
 
         // Check versions
-        assert_eq!(&data[4..8], &[0x00, 0x05, 0x00, 0x00]); // V5.0
-        assert_eq!(&data[8..12], &[0x00, 0x04, 0x00, 0x04]); // V4.4
-        assert_eq!(&data[12..16], &[0x00, 0x04, 0x00, 0x03]); // V4.3
+        assert_eq!(&data[4..8], &[0, 0, 0, 5]); // V5.0
+        assert_eq!(&data[8..12], &[0, 0, 4, 4]); // V4.4
+        assert_eq!(&data[12..16], &[0, 0, 3, 4]); // V4.3
         assert_eq!(&data[16..20], &[0x00, 0x00, 0x00, 0x00]); // Empty
     }
 
@@ -311,8 +268,8 @@ mod tests {
         // Client sends 4.3 with range 2 (supports 4.3, 4.2, 4.1)
         let mut client_data = [0u8; 20];
         client_data[0..4].copy_from_slice(&BOLT_MAGIC);
-        // Version spec: major=4, minor=3, range=2 -> 0x00040302
-        client_data[4..8].copy_from_slice(&[0x00, 0x04, 0x03, 0x02]);
+        // Version spec: major=4, minor=3, range=2 -> 0x00020304
+        client_data[4..8].copy_from_slice(&[0, 2, 3, 4]);
 
         let result = handshake.process(&client_data).unwrap();
         assert_eq!(result.version, BoltVersion::V4_1);

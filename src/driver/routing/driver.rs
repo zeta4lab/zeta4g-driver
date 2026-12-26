@@ -17,18 +17,18 @@
 //! 클러스터 환경에서 자동 라우팅을 지원하는 드라이버입니다.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
-use std::fmt;
 
 use parking_lot::RwLock;
 
-use super::policy::{RoutingPolicy, ServerSelector};
-use super::table::RoutingTable;
 use super::super::driver::{AuthToken, DriverConfig, ServerAddress, TrustStrategy};
 use super::super::error::{DriverError, DriverResult};
 use super::super::pool::{ConnectionPool, PoolConfig};
 use super::super::session::{AccessMode, Session, SessionConfig};
+use super::policy::{RoutingPolicy, ServerSelector};
+use super::table::RoutingTable;
 
 /// 라우팅 드라이버
 ///
@@ -53,7 +53,7 @@ pub struct RoutingDriver {
 impl RoutingDriver {
     /// 새 라우팅 드라이버 생성
     ///
-    /// URI 형식: `zeta4g://host1:port1,host2:port2,...`
+    /// Takes one initial address. For several addresses, use [`Self::with_routers`].
     pub fn new(uri: &str, auth: AuthToken) -> DriverResult<Self> {
         let config = DriverConfig::new(uri, auth)?;
         Self::with_config(config)
@@ -82,7 +82,9 @@ impl RoutingDriver {
         encrypted: bool,
     ) -> DriverResult<Self> {
         if routers.is_empty() {
-            return Err(DriverError::configuration("At least one router is required"));
+            return Err(DriverError::configuration(
+                "At least one router is required",
+            ));
         }
 
         let config = DriverConfig {
@@ -95,7 +97,7 @@ impl RoutingDriver {
             connection_timeout: Duration::from_secs(30),
             max_transaction_retry_time: Duration::from_secs(30),
             keep_alive: true,
-            user_agent: format!("Zeta4G/{}", env!("CARGO_PKG_VERSION")),
+            user_agent: super::super::bolt::CLIENT_USER_AGENT.to_owned(),
             fetch_size: 1000,
         };
 
@@ -121,7 +123,10 @@ impl RoutingDriver {
     pub fn session(&self, config: SessionConfig) -> DriverResult<Session> {
         self.ensure_open()?;
 
-        let database = config.database.clone().unwrap_or_else(|| "zeta4g".to_string());
+        let database = config
+            .database
+            .clone()
+            .unwrap_or_else(|| "zeta4g".to_string());
 
         // 라우팅 테이블 확인/갱신
         self.ensure_routing_table(&database)?;
@@ -147,19 +152,11 @@ impl RoutingDriver {
 
     /// 드라이버 종료
     pub async fn close(&self) -> DriverResult<()> {
-        let mut open = self.open.write();
-        if !*open {
-            return Ok(());
-        }
-
-        *open = false;
-
-        // 모든 풀 닫기
-        let pools = self.pools.read();
-        for pool in pools.values() {
+        *self.open.write() = false;
+        let pools = std::mem::take(&mut *self.pools.write());
+        for pool in pools.into_values() {
             pool.close().await?;
         }
-
         Ok(())
     }
 
@@ -245,7 +242,8 @@ impl RoutingDriver {
                     existing.clone()
                 } else {
                     // 새 테이블 생성 (단일 서버 모드)
-                    let mut table = RoutingTable::with_initial_routers(database, self.initial_routers.clone());
+                    let mut table =
+                        RoutingTable::with_initial_routers(database, self.initial_routers.clone());
                     table.set_ttl(300);
 
                     // 초기 라우터를 모든 역할에 추가
@@ -263,7 +261,12 @@ impl RoutingDriver {
         drop(tables);
 
         // 라우팅 테이블의 모든 서버에 대해 풀 생성
-        for addr in table.routers.iter().chain(table.writers.iter()).chain(table.readers.iter()) {
+        for addr in table
+            .routers
+            .iter()
+            .chain(table.writers.iter())
+            .chain(table.readers.iter())
+        {
             let _ = self.get_or_create_pool(addr);
         }
 
@@ -285,12 +288,14 @@ impl RoutingDriver {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
-                    .map_err(|e| DriverError::connection(format!("Failed to create runtime: {}", e)))?;
+                    .map_err(|e| {
+                        DriverError::connection(format!("Failed to create runtime: {}", e))
+                    })?;
 
-                rt.block_on(async {
-                    Self::fetch_routing_info_async(&routers, &db, &config).await
-                })
-            }).join().map_err(|_| DriverError::connection("Thread panicked"))?
+                rt.block_on(async { Self::fetch_routing_info_async(&routers, &db, &config).await })
+            })
+            .join()
+            .map_err(|_| DriverError::connection("Thread panicked"))?
         });
 
         result
@@ -302,50 +307,37 @@ impl RoutingDriver {
         database: &str,
         config: &DriverConfig,
     ) -> DriverResult<super::super::bolt::RoutingInfo> {
-        use super::super::bolt::{BoltClient, to_bolt_auth};
-
         for router in routers {
-            let addr = router.to_socket_addr();
-
-            // 연결 시도
-            let client_result = tokio::time::timeout(
-                config.connection_timeout,
-                BoltClient::connect(&addr)
-            ).await;
-
-            let mut client = match client_result {
-                Ok(Ok(c)) => c,
-                _ => continue, // 다음 라우터 시도
+            // Discovery must use the same credentials and TLS policy as sessions.
+            let options = PoolConfig {
+                max_size: 1,
+                connection_timeout: config.connection_timeout,
+                ..Default::default()
             };
-
-            // 인증
-            let bolt_auth = to_bolt_auth(&config.auth);
-            if client.hello(Some(bolt_auth)).await.is_err() {
+            let pool = ConnectionPool::for_driver(router.clone(), options, config)?;
+            let Ok(mut conn) = pool.acquire().await else {
                 continue;
-            }
-
-            // ROUTE 메시지 전송
-            match client.route(Some(database), vec![]).await {
-                Ok(info) => {
-                    let _ = client.close().await;
+            };
+            if let Some(client) = conn.bolt_client_mut() {
+                let result = client.route(Some(database), vec![]).await;
+                let _ = client.close().await;
+                if let Ok(info) = result {
                     return Ok(info);
-                }
-                Err(_) => {
-                    let _ = client.close().await;
-                    continue;
                 }
             }
         }
 
-        Err(DriverError::service_unavailable("Failed to get routing table from any router"))
+        Err(DriverError::service_unavailable(
+            "Failed to get routing table from any router",
+        ))
     }
 
     /// 접근 모드에 따른 서버 선택
     fn select_server(&self, database: &str, mode: AccessMode) -> DriverResult<ServerAddress> {
         let tables = self.routing_tables.read();
-        let table = tables.get(database).ok_or_else(|| {
-            DriverError::service_unavailable("No routing table available")
-        })?;
+        let table = tables
+            .get(database)
+            .ok_or_else(|| DriverError::service_unavailable("No routing table available"))?;
 
         let servers = match mode {
             AccessMode::Write => &table.writers,
@@ -353,10 +345,7 @@ impl RoutingDriver {
         };
 
         self.selector.select(servers).cloned().ok_or_else(|| {
-            DriverError::service_unavailable(format!(
-                "No {:?} servers available",
-                mode
-            ))
+            DriverError::service_unavailable(format!("No {:?} servers available", mode))
         })
     }
 
@@ -390,7 +379,11 @@ impl RoutingDriver {
             validation_timeout: Duration::from_secs(5),
         };
 
-        let pool = Arc::new(ConnectionPool::new(address.clone(), pool_config));
+        let pool = Arc::new(ConnectionPool::for_driver(
+            address.clone(),
+            pool_config,
+            &self.config,
+        )?);
         pools.insert(address.clone(), pool.clone());
 
         Ok(pool)
@@ -460,7 +453,9 @@ pub struct RoutingDriverMetrics {
 
 /// URI가 라우팅 드라이버용인지 확인
 pub fn is_routing_uri(uri: &str) -> bool {
-    uri.starts_with("zeta4g://") || uri.starts_with("zeta4g+s://") || uri.starts_with("zeta4g+ssc://")
+    uri.starts_with("zeta4g://")
+        || uri.starts_with("zeta4g+s://")
+        || uri.starts_with("zeta4g+ssc://")
 }
 
 /// URI에서 다중 라우터 파싱

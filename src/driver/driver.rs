@@ -16,9 +16,9 @@
 //!
 //! 드라이버 인스턴스 및 설정
 
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
-use std::fmt;
 
 use parking_lot::RwLock;
 
@@ -31,26 +31,41 @@ use super::session::{Session, SessionConfig};
 // ============================================================================
 
 /// 인증 토큰
-#[derive(Debug, Clone)]
+#[derive(Clone, Default)]
 pub enum AuthToken {
     /// 인증 없음
+    #[default]
     None,
     /// Basic 인증 (사용자명/비밀번호)
     Basic {
+        /// Account name.
         username: String,
+        /// Account password.
         password: String,
+        /// Authentication realm.
         realm: Option<String>,
     },
     /// Bearer 토큰
-    Bearer { token: String },
+    Bearer {
+        /// Access token for the Bolt audience.
+        token: String,
+    },
     /// Kerberos 인증
-    Kerberos { ticket: String },
+    Kerberos {
+        /// Service ticket.
+        ticket: String,
+    },
     /// 커스텀 인증
     Custom {
+        /// Account identifier.
         principal: String,
+        /// Authentication secret.
         credentials: String,
+        /// Authentication realm.
         realm: String,
+        /// Authentication scheme name.
         scheme: String,
+        /// Extra fields for the scheme.
         parameters: Option<std::collections::HashMap<String, String>>,
     },
 }
@@ -109,9 +124,11 @@ impl AuthToken {
     }
 }
 
-impl Default for AuthToken {
-    fn default() -> Self {
-        Self::None
+impl fmt::Debug for AuthToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthToken")
+            .field("scheme", &self.scheme())
+            .finish_non_exhaustive()
     }
 }
 
@@ -125,10 +142,11 @@ pub enum TrustStrategy {
     /// 시스템 인증서 사용
     #[default]
     TrustSystemCas,
-    /// 모든 인증서 신뢰 (개발용)
+    /// Legacy variant. Driver construction rejects unverified TLS.
     TrustAllCertificates,
-    /// 특정 인증서만 신뢰
+    /// Trust only the supplied CA certificates.
     TrustCustomCas {
+        /// Each entry is a DER certificate or PEM certificate bundle.
         certificates: Vec<Vec<u8>>,
     },
 }
@@ -157,26 +175,26 @@ impl ServerAddress {
 
     /// URI에서 파싱
     pub fn from_uri(uri: &str) -> DriverResult<Self> {
-        // bolt://host:port 또는 zeta4g://host:port 형식 파싱
-        let uri = uri
-            .trim_start_matches("bolt://")
-            .trim_start_matches("bolt+s://")
-            .trim_start_matches("bolt+ssc://")
-            .trim_start_matches("zeta4g://")
-            .trim_start_matches("zeta4g+s://")
-            .trim_start_matches("zeta4g+ssc://");
-
-        let parts: Vec<&str> = uri.split(':').collect();
-        match parts.len() {
-            1 => Ok(Self::new(parts[0], 7687)),
-            2 => {
-                let port = parts[1]
-                    .parse()
-                    .map_err(|_| DriverError::configuration("Invalid port"))?;
-                Ok(Self::new(parts[0], port))
-            }
-            _ => Err(DriverError::configuration("Invalid server address")),
+        let authority = match uri.split_once("://") {
+            Some(("bolt" | "bolt+s" | "zeta4g" | "zeta4g+s", address)) => address,
+            Some(_) => return Err(DriverError::configuration("Unsupported URI scheme")),
+            None => uri,
+        };
+        let invalid = || DriverError::configuration("Expected a host and optional port");
+        if authority.is_empty()
+            || authority.contains(['/', '?', '#', '@', ',', '\\'])
+            || authority.chars().any(char::is_whitespace)
+        {
+            return Err(invalid());
         }
+        let (host, port) = match authority.split_once(':') {
+            Some((host, port)) => (host, port.parse::<u16>().map_err(|_| invalid())?),
+            None => (authority, 7687),
+        };
+        if host.is_empty() || port == 0 {
+            return Err(invalid());
+        }
+        Ok(Self::new(host, port))
     }
 
     /// 소켓 주소로 변환
@@ -208,7 +226,8 @@ pub struct DriverConfig {
     pub address: ServerAddress,
     /// 인증 토큰
     pub auth: AuthToken,
-    /// TLS 암호화
+    /// Enable verified TLS. When editing this struct directly, preserve
+    /// this flag for secure URIs. The parsed address stores no scheme.
     pub encrypted: bool,
     /// TLS 신뢰 전략
     pub trust_strategy: TrustStrategy,
@@ -220,39 +239,35 @@ pub struct DriverConfig {
     pub connection_timeout: Duration,
     /// 최대 트랜잭션 재시도 시간
     pub max_transaction_retry_time: Duration,
-    /// Keep-Alive 활성화
+    /// Reserved for compatibility. The direct client does not set TCP keep-alive.
     pub keep_alive: bool,
     /// User Agent
     pub user_agent: String,
-    /// Fetch Size
+    /// Reserved for compatibility. The direct client pulls all rows.
     pub fetch_size: usize,
 }
 
 impl DriverConfig {
     /// 새 설정 생성
     pub fn new(uri: &str, auth: AuthToken) -> DriverResult<Self> {
-        let encrypted = uri.contains("+s://") || uri.contains("+ssc://");
+        let encrypted = uri.starts_with("bolt+s://") || uri.starts_with("zeta4g+s://");
         let address = ServerAddress::from_uri(uri)?;
 
         Ok(Self {
             address,
             auth,
             encrypted,
-            trust_strategy: TrustStrategy::default(),
-            max_connection_pool_size: 100,
-            connection_acquisition_timeout: Duration::from_secs(60),
-            connection_timeout: Duration::from_secs(30),
-            max_transaction_retry_time: Duration::from_secs(30),
-            keep_alive: true,
-            user_agent: format!("Zeta4G/{}", env!("CARGO_PKG_VERSION")),
-            fetch_size: 1000,
+            ..Self::default()
         })
     }
 
     /// 빌더 시작
     pub fn builder(uri: &str, auth: AuthToken) -> DriverResult<DriverConfigBuilder> {
         let config = Self::new(uri, auth)?;
-        Ok(DriverConfigBuilder { config })
+        Ok(DriverConfigBuilder {
+            require_tls: config.encrypted,
+            config,
+        })
     }
 }
 
@@ -268,7 +283,7 @@ impl Default for DriverConfig {
             connection_timeout: Duration::from_secs(30),
             max_transaction_retry_time: Duration::from_secs(30),
             keep_alive: true,
-            user_agent: format!("Zeta4G/{}", env!("CARGO_PKG_VERSION")),
+            user_agent: super::bolt::CLIENT_USER_AGENT.to_string(),
             fetch_size: 1000,
         }
     }
@@ -281,12 +296,13 @@ impl Default for DriverConfig {
 /// 드라이버 설정 빌더
 pub struct DriverConfigBuilder {
     config: DriverConfig,
+    require_tls: bool,
 }
 
 impl DriverConfigBuilder {
-    /// TLS 암호화 설정
+    /// Enable TLS. A secure URI always requires TLS, even when passed false.
     pub fn with_encrypted(mut self, encrypted: bool) -> Self {
-        self.config.encrypted = encrypted;
+        self.config.encrypted = self.require_tls || encrypted;
         self
     }
 
@@ -320,7 +336,7 @@ impl DriverConfigBuilder {
         self
     }
 
-    /// Keep-Alive 설정
+    /// Record the legacy keep-alive hint. It does not configure the socket.
     pub fn with_keep_alive(mut self, keep_alive: bool) -> Self {
         self.config.keep_alive = keep_alive;
         self
@@ -332,7 +348,7 @@ impl DriverConfigBuilder {
         self
     }
 
-    /// Fetch Size 설정
+    /// Record a fetch-size hint. The direct client pulls all rows.
     pub fn with_fetch_size(mut self, size: usize) -> Self {
         self.config.fetch_size = size;
         self
@@ -369,16 +385,11 @@ impl Driver {
     pub fn with_config(config: DriverConfig) -> DriverResult<Self> {
         let pool_config = PoolConfig {
             max_size: config.max_connection_pool_size,
-            min_idle: 1,
-            warmup_on_init: false,
-            warmup_size: 0,
-            max_lifetime: Duration::from_secs(3600),
-            idle_timeout: Duration::from_secs(300),
             connection_timeout: config.connection_timeout,
-            validation_timeout: Duration::from_secs(5),
+            ..Default::default()
         };
 
-        let pool = ConnectionPool::new(config.address.clone(), pool_config);
+        let pool = ConnectionPool::for_driver(config.address.clone(), pool_config, &config)?;
 
         Ok(Self {
             config,
@@ -390,11 +401,7 @@ impl Driver {
     /// 세션 생성
     pub fn session(&self, config: SessionConfig) -> DriverResult<Session> {
         self.ensure_open()?;
-        Session::new(
-            Arc::new(self.config.clone()),
-            self.pool.clone(),
-            config,
-        )
+        Session::new(Arc::new(self.config.clone()), self.pool.clone(), config)
     }
 
     /// 기본 설정으로 세션 생성
@@ -409,14 +416,8 @@ impl Driver {
 
     /// 드라이버 종료
     pub async fn close(&self) -> DriverResult<()> {
-        let mut open = self.open.write();
-        if !*open {
-            return Ok(());
-        }
-
-        *open = false;
-        self.pool.close().await?;
-        Ok(())
+        *self.open.write() = false;
+        self.pool.close().await
     }
 
     /// 연결 테스트
@@ -425,13 +426,9 @@ impl Driver {
         self.pool.verify_connectivity().await
     }
 
-    /// 서버 정보 조회
+    /// Last successful login. Agent and protocol are empty before connecting.
     pub fn get_server_info(&self) -> ServerInfo {
-        ServerInfo {
-            address: self.config.address.clone(),
-            agent: self.config.user_agent.clone(),
-            protocol_version: "5.0".to_string(),
-        }
+        self.pool.server_info()
     }
 
     /// 열린 상태 확인
@@ -522,7 +519,12 @@ mod tests {
         let auth = AuthToken::basic("zeta4g", "password");
         assert_eq!(auth.scheme(), "basic");
 
-        if let AuthToken::Basic { username, password, realm } = auth {
+        if let AuthToken::Basic {
+            username,
+            password,
+            realm,
+        } = auth
+        {
             assert_eq!(username, "zeta4g");
             assert_eq!(password, "password");
             assert!(realm.is_none());
@@ -588,8 +590,8 @@ mod tests {
 
     #[test]
     fn test_driver_config() {
-        let config = DriverConfig::new("bolt://localhost:7687", AuthToken::basic("zeta4g", "test"))
-            .unwrap();
+        let config =
+            DriverConfig::new("bolt://localhost:7687", AuthToken::basic("zeta4g", "test")).unwrap();
 
         assert_eq!(config.address.host, "localhost");
         assert_eq!(config.address.port, 7687);

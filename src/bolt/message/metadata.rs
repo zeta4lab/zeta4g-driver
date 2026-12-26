@@ -59,13 +59,19 @@ impl QueryStats {
 
     /// Check if there were any modifications.
     pub fn has_updates(&self) -> bool {
-        self.contains_updates || self.contains_system_updates ||
-        self.nodes_created > 0 || self.nodes_deleted > 0 ||
-        self.relationships_created > 0 || self.relationships_deleted > 0 ||
-        self.properties_set > 0 || self.labels_added > 0 ||
-        self.labels_removed > 0 || self.indexes_added > 0 ||
-        self.indexes_removed > 0 || self.constraints_added > 0 ||
-        self.constraints_removed > 0
+        self.contains_updates
+            || self.contains_system_updates
+            || self.nodes_created > 0
+            || self.nodes_deleted > 0
+            || self.relationships_created > 0
+            || self.relationships_deleted > 0
+            || self.properties_set > 0
+            || self.labels_added > 0
+            || self.labels_removed > 0
+            || self.indexes_added > 0
+            || self.indexes_removed > 0
+            || self.constraints_added > 0
+            || self.constraints_removed > 0
     }
 
     /// Convert to PackStream map.
@@ -73,43 +79,82 @@ impl QueryStats {
         let mut map = HashMap::new();
 
         if self.nodes_created > 0 {
-            map.insert("nodes-created".to_string(), PackStreamValue::Integer(self.nodes_created));
+            map.insert(
+                "nodes-created".to_string(),
+                PackStreamValue::Integer(self.nodes_created),
+            );
         }
         if self.nodes_deleted > 0 {
-            map.insert("nodes-deleted".to_string(), PackStreamValue::Integer(self.nodes_deleted));
+            map.insert(
+                "nodes-deleted".to_string(),
+                PackStreamValue::Integer(self.nodes_deleted),
+            );
         }
         if self.relationships_created > 0 {
-            map.insert("relationships-created".to_string(), PackStreamValue::Integer(self.relationships_created));
+            map.insert(
+                "relationships-created".to_string(),
+                PackStreamValue::Integer(self.relationships_created),
+            );
         }
         if self.relationships_deleted > 0 {
-            map.insert("relationships-deleted".to_string(), PackStreamValue::Integer(self.relationships_deleted));
+            map.insert(
+                "relationships-deleted".to_string(),
+                PackStreamValue::Integer(self.relationships_deleted),
+            );
         }
         if self.properties_set > 0 {
-            map.insert("properties-set".to_string(), PackStreamValue::Integer(self.properties_set));
+            map.insert(
+                "properties-set".to_string(),
+                PackStreamValue::Integer(self.properties_set),
+            );
         }
         if self.labels_added > 0 {
-            map.insert("labels-added".to_string(), PackStreamValue::Integer(self.labels_added));
+            map.insert(
+                "labels-added".to_string(),
+                PackStreamValue::Integer(self.labels_added),
+            );
         }
         if self.labels_removed > 0 {
-            map.insert("labels-removed".to_string(), PackStreamValue::Integer(self.labels_removed));
+            map.insert(
+                "labels-removed".to_string(),
+                PackStreamValue::Integer(self.labels_removed),
+            );
         }
         if self.indexes_added > 0 {
-            map.insert("indexes-added".to_string(), PackStreamValue::Integer(self.indexes_added));
+            map.insert(
+                "indexes-added".to_string(),
+                PackStreamValue::Integer(self.indexes_added),
+            );
         }
         if self.indexes_removed > 0 {
-            map.insert("indexes-removed".to_string(), PackStreamValue::Integer(self.indexes_removed));
+            map.insert(
+                "indexes-removed".to_string(),
+                PackStreamValue::Integer(self.indexes_removed),
+            );
         }
         if self.constraints_added > 0 {
-            map.insert("constraints-added".to_string(), PackStreamValue::Integer(self.constraints_added));
+            map.insert(
+                "constraints-added".to_string(),
+                PackStreamValue::Integer(self.constraints_added),
+            );
         }
         if self.constraints_removed > 0 {
-            map.insert("constraints-removed".to_string(), PackStreamValue::Integer(self.constraints_removed));
+            map.insert(
+                "constraints-removed".to_string(),
+                PackStreamValue::Integer(self.constraints_removed),
+            );
         }
         if self.contains_system_updates {
-            map.insert("contains-system-updates".to_string(), PackStreamValue::Boolean(true));
+            map.insert(
+                "contains-system-updates".to_string(),
+                PackStreamValue::Boolean(true),
+            );
         }
         if self.contains_updates {
-            map.insert("contains-updates".to_string(), PackStreamValue::Boolean(true));
+            map.insert(
+                "contains-updates".to_string(),
+                PackStreamValue::Boolean(true),
+            );
         }
 
         map
@@ -118,43 +163,56 @@ impl QueryStats {
     /// Parse from PackStream map.
     pub fn from_map(map: &HashMap<String, PackStreamValue>) -> Self {
         Self {
-            nodes_created: map.get("nodes-created")
+            nodes_created: map
+                .get("nodes-created")
                 .and_then(|v| v.as_int())
                 .unwrap_or(0),
-            nodes_deleted: map.get("nodes-deleted")
+            nodes_deleted: map
+                .get("nodes-deleted")
                 .and_then(|v| v.as_int())
                 .unwrap_or(0),
-            relationships_created: map.get("relationships-created")
+            relationships_created: map
+                .get("relationships-created")
                 .and_then(|v| v.as_int())
                 .unwrap_or(0),
-            relationships_deleted: map.get("relationships-deleted")
+            relationships_deleted: map
+                .get("relationships-deleted")
                 .and_then(|v| v.as_int())
                 .unwrap_or(0),
-            properties_set: map.get("properties-set")
+            properties_set: map
+                .get("properties-set")
                 .and_then(|v| v.as_int())
                 .unwrap_or(0),
-            labels_added: map.get("labels-added")
+            labels_added: map
+                .get("labels-added")
                 .and_then(|v| v.as_int())
                 .unwrap_or(0),
-            labels_removed: map.get("labels-removed")
+            labels_removed: map
+                .get("labels-removed")
                 .and_then(|v| v.as_int())
                 .unwrap_or(0),
-            indexes_added: map.get("indexes-added")
+            indexes_added: map
+                .get("indexes-added")
                 .and_then(|v| v.as_int())
                 .unwrap_or(0),
-            indexes_removed: map.get("indexes-removed")
+            indexes_removed: map
+                .get("indexes-removed")
                 .and_then(|v| v.as_int())
                 .unwrap_or(0),
-            constraints_added: map.get("constraints-added")
+            constraints_added: map
+                .get("constraints-added")
                 .and_then(|v| v.as_int())
                 .unwrap_or(0),
-            constraints_removed: map.get("constraints-removed")
+            constraints_removed: map
+                .get("constraints-removed")
                 .and_then(|v| v.as_int())
                 .unwrap_or(0),
-            contains_system_updates: map.get("contains-system-updates")
+            contains_system_updates: map
+                .get("contains-system-updates")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
-            contains_updates: map.get("contains-updates")
+            contains_updates: map
+                .get("contains-updates")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
         }
@@ -212,13 +270,15 @@ impl QueryPlan {
         );
         map.insert("args".to_string(), PackStreamValue::Map(self.args.clone()));
 
-        let ids: Vec<PackStreamValue> = self.identifiers
+        let ids: Vec<PackStreamValue> = self
+            .identifiers
             .iter()
             .map(|s| PackStreamValue::String(s.clone()))
             .collect();
         map.insert("identifiers".to_string(), PackStreamValue::List(ids));
 
-        let children: Vec<PackStreamValue> = self.children
+        let children: Vec<PackStreamValue> = self
+            .children
             .iter()
             .map(|c| PackStreamValue::Map(c.to_map()))
             .collect();
@@ -229,39 +289,47 @@ impl QueryPlan {
 
     /// Parse from PackStream map.
     pub fn from_map(map: &HashMap<String, PackStreamValue>) -> Option<Self> {
-        let operator_type = map.get("operatorType")
+        let operator_type = map
+            .get("operatorType")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())?;
 
-        let args = map.get("args")
+        let args = map
+            .get("args")
             .and_then(|v| v.as_map())
             .cloned()
             .unwrap_or_default();
 
-        let identifiers = map.get("identifiers")
+        let identifiers = map
+            .get("identifiers")
             .and_then(|v| {
                 if let PackStreamValue::List(list) = v {
-                    Some(list.iter()
-                        .filter_map(|item| item.as_str().map(|s| s.to_string()))
-                        .collect())
+                    Some(
+                        list.iter()
+                            .filter_map(|item| item.as_str().map(|s| s.to_string()))
+                            .collect(),
+                    )
                 } else {
                     None
                 }
             })
             .unwrap_or_default();
 
-        let children = map.get("children")
+        let children = map
+            .get("children")
             .and_then(|v| {
                 if let PackStreamValue::List(list) = v {
-                    Some(list.iter()
-                        .filter_map(|item| {
-                            if let PackStreamValue::Map(m) = item {
-                                QueryPlan::from_map(m)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect())
+                    Some(
+                        list.iter()
+                            .filter_map(|item| {
+                                if let PackStreamValue::Map(m) = item {
+                                    QueryPlan::from_map(m)
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect(),
+                    )
                 } else {
                     None
                 }
@@ -312,8 +380,14 @@ impl QueryProfile {
         let mut map = self.plan.to_map();
         map.insert("dbHits".to_string(), PackStreamValue::Integer(self.db_hits));
         map.insert("rows".to_string(), PackStreamValue::Integer(self.rows));
-        map.insert("pageCacheHits".to_string(), PackStreamValue::Integer(self.page_cache_hits));
-        map.insert("pageCacheMisses".to_string(), PackStreamValue::Integer(self.page_cache_misses));
+        map.insert(
+            "pageCacheHits".to_string(),
+            PackStreamValue::Integer(self.page_cache_hits),
+        );
+        map.insert(
+            "pageCacheMisses".to_string(),
+            PackStreamValue::Integer(self.page_cache_misses),
+        );
         map.insert("time".to_string(), PackStreamValue::Integer(self.time));
         map
     }
@@ -353,6 +427,10 @@ impl NotificationSeverity {
     }
 
     /// Parse from string.
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "preserve the existing non-Result parser API"
+    )]
     pub fn from_str(s: &str) -> Self {
         match s.to_uppercase().as_str() {
             "WARNING" => NotificationSeverity::Warning,
@@ -412,17 +490,33 @@ impl Notification {
 
     /// Set position.
     pub fn with_position(mut self, line: i64, column: i64, offset: i64) -> Self {
-        self.position = Some(NotificationPosition { line, column, offset });
+        self.position = Some(NotificationPosition {
+            line,
+            column,
+            offset,
+        });
         self
     }
 
     /// Convert to PackStream map.
     pub fn to_map(&self) -> HashMap<String, PackStreamValue> {
         let mut map = HashMap::new();
-        map.insert("code".to_string(), PackStreamValue::String(self.code.clone()));
-        map.insert("title".to_string(), PackStreamValue::String(self.title.clone()));
-        map.insert("description".to_string(), PackStreamValue::String(self.description.clone()));
-        map.insert("severity".to_string(), PackStreamValue::String(self.severity.as_str().to_string()));
+        map.insert(
+            "code".to_string(),
+            PackStreamValue::String(self.code.clone()),
+        );
+        map.insert(
+            "title".to_string(),
+            PackStreamValue::String(self.title.clone()),
+        );
+        map.insert(
+            "description".to_string(),
+            PackStreamValue::String(self.description.clone()),
+        );
+        map.insert(
+            "severity".to_string(),
+            PackStreamValue::String(self.severity.as_str().to_string()),
+        );
 
         if let Some(pos) = &self.position {
             let mut pos_map = HashMap::new();
@@ -437,18 +531,22 @@ impl Notification {
 
     /// Parse from PackStream map.
     pub fn from_map(map: &HashMap<String, PackStreamValue>) -> Option<Self> {
-        let code = map.get("code")
+        let code = map
+            .get("code")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())?;
-        let title = map.get("title")
+        let title = map
+            .get("title")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or_default();
-        let description = map.get("description")
+        let description = map
+            .get("description")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or_default();
-        let severity = map.get("severity")
+        let severity = map
+            .get("severity")
             .and_then(|v| v.as_str())
             .map(NotificationSeverity::from_str)
             .unwrap_or(NotificationSeverity::Information);
@@ -458,7 +556,11 @@ impl Notification {
                 let line = pos_map.get("line").and_then(|v| v.as_int())?;
                 let column = pos_map.get("column").and_then(|v| v.as_int())?;
                 let offset = pos_map.get("offset").and_then(|v| v.as_int()).unwrap_or(0);
-                Some(NotificationPosition { line, column, offset })
+                Some(NotificationPosition {
+                    line,
+                    column,
+                    offset,
+                })
             } else {
                 None
             }
@@ -507,6 +609,10 @@ impl ServerRole {
     }
 
     /// Parse from string.
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "preserve the existing non-Result parser API"
+    )]
     pub fn from_str(s: &str) -> Option<Self> {
         match s.to_uppercase().as_str() {
             "READ" => Some(ServerRole::Read),
@@ -547,16 +653,24 @@ impl RoutingTable {
         map.insert("ttl".to_string(), PackStreamValue::Integer(self.ttl));
         map.insert("db".to_string(), PackStreamValue::String(self.db.clone()));
 
-        let servers: Vec<PackStreamValue> = self.servers.iter().map(|s| {
-            let mut server_map = HashMap::new();
-            let addrs: Vec<PackStreamValue> = s.addresses
-                .iter()
-                .map(|a| PackStreamValue::String(a.clone()))
-                .collect();
-            server_map.insert("addresses".to_string(), PackStreamValue::List(addrs));
-            server_map.insert("role".to_string(), PackStreamValue::String(s.role.as_str().to_string()));
-            PackStreamValue::Map(server_map)
-        }).collect();
+        let servers: Vec<PackStreamValue> = self
+            .servers
+            .iter()
+            .map(|s| {
+                let mut server_map = HashMap::new();
+                let addrs: Vec<PackStreamValue> = s
+                    .addresses
+                    .iter()
+                    .map(|a| PackStreamValue::String(a.clone()))
+                    .collect();
+                server_map.insert("addresses".to_string(), PackStreamValue::List(addrs));
+                server_map.insert(
+                    "role".to_string(),
+                    PackStreamValue::String(s.role.as_str().to_string()),
+                );
+                PackStreamValue::Map(server_map)
+            })
+            .collect();
         map.insert("servers".to_string(), PackStreamValue::List(servers));
 
         map
@@ -612,7 +726,10 @@ mod tests {
             .with_child(QueryPlan::new("ProduceResults"));
 
         let map = plan.to_map();
-        assert_eq!(map.get("operatorType").unwrap().as_str().unwrap(), "AllNodesScan");
+        assert_eq!(
+            map.get("operatorType").unwrap().as_str().unwrap(),
+            "AllNodesScan"
+        );
 
         let parsed = QueryPlan::from_map(&map).unwrap();
         assert_eq!(parsed.operator_type, "AllNodesScan");
@@ -621,8 +738,8 @@ mod tests {
 
     #[test]
     fn test_notification() {
-        let notification = Notification::deprecation_warning("OLD_FUNC", Some("NEW_FUNC"))
-            .with_position(1, 10, 9);
+        let notification =
+            Notification::deprecation_warning("OLD_FUNC", Some("NEW_FUNC")).with_position(1, 10, 9);
 
         assert_eq!(notification.severity, NotificationSeverity::Warning);
         assert!(notification.position.is_some());
@@ -639,18 +756,24 @@ mod tests {
     #[test]
     fn test_notification_severity() {
         assert_eq!(NotificationSeverity::Warning.as_str(), "WARNING");
-        assert_eq!(NotificationSeverity::from_str("warning"), NotificationSeverity::Warning);
-        assert_eq!(NotificationSeverity::from_str("info"), NotificationSeverity::Information);
+        assert_eq!(
+            NotificationSeverity::from_str("warning"),
+            NotificationSeverity::Warning
+        );
+        assert_eq!(
+            NotificationSeverity::from_str("info"),
+            NotificationSeverity::Information
+        );
     }
 
     #[test]
     fn test_routing_table() {
         let mut table = RoutingTable::new("zeta4g", 300);
         table.add_server(ServerRole::Write, vec!["localhost:7687".to_string()]);
-        table.add_server(ServerRole::Read, vec![
-            "localhost:7688".to_string(),
-            "localhost:7689".to_string(),
-        ]);
+        table.add_server(
+            ServerRole::Read,
+            vec!["localhost:7688".to_string(), "localhost:7689".to_string()],
+        );
 
         let map = table.to_map();
         assert_eq!(map.get("ttl").unwrap().as_int().unwrap(), 300);

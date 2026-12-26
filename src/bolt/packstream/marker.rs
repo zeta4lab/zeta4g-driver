@@ -20,75 +20,107 @@
 /// Null marker
 pub const NULL: u8 = 0xC0;
 
-/// Boolean markers
+/// Boolean false.
 pub const FALSE: u8 = 0xC2;
+/// Boolean true.
 pub const TRUE: u8 = 0xC3;
 
 /// Float marker (64-bit IEEE 754)
 pub const FLOAT_64: u8 = 0xC1;
 
-/// Integer markers
-/// Tiny integers (-16 to 127) are encoded inline
+/// Smallest inline integer (-16).
 pub const TINY_INT_MIN: u8 = 0xF0; // -16
+/// Largest inline integer (127).
 pub const TINY_INT_MAX: u8 = 0x7F; // 127
+/// 8-bit signed integer.
 pub const INT_8: u8 = 0xC8;
+/// 16-bit signed integer.
 pub const INT_16: u8 = 0xC9;
+/// 32-bit signed integer.
 pub const INT_32: u8 = 0xCA;
+/// 64-bit signed integer.
 pub const INT_64: u8 = 0xCB;
 
-/// Bytes markers
+/// Byte array with an 8-bit length.
 pub const BYTES_8: u8 = 0xCC;
+/// Byte array with a 16-bit length.
 pub const BYTES_16: u8 = 0xCD;
+/// Byte array with a 32-bit length.
 pub const BYTES_32: u8 = 0xCE;
 
 /// String markers
 /// Tiny strings (0-15 bytes) use 0x80-0x8F
 pub const TINY_STRING_BASE: u8 = 0x80;
+/// Maximum inline string length.
 pub const TINY_STRING_MAX_LEN: usize = 15;
+/// UTF-8 string with an 8-bit length.
 pub const STRING_8: u8 = 0xD0;
+/// UTF-8 string with a 16-bit length.
 pub const STRING_16: u8 = 0xD1;
+/// UTF-8 string with a 32-bit length.
 pub const STRING_32: u8 = 0xD2;
 
 /// List markers
 /// Tiny lists (0-15 elements) use 0x90-0x9F
 pub const TINY_LIST_BASE: u8 = 0x90;
+/// Maximum inline list length.
 pub const TINY_LIST_MAX_LEN: usize = 15;
+/// List with an 8-bit length.
 pub const LIST_8: u8 = 0xD4;
+/// List with a 16-bit length.
 pub const LIST_16: u8 = 0xD5;
+/// List with a 32-bit length.
 pub const LIST_32: u8 = 0xD6;
 
 /// Map markers
 /// Tiny maps (0-15 entries) use 0xA0-0xAF
 pub const TINY_MAP_BASE: u8 = 0xA0;
+/// Maximum inline map length.
 pub const TINY_MAP_MAX_LEN: usize = 15;
+/// Map with an 8-bit length.
 pub const MAP_8: u8 = 0xD8;
+/// Map with a 16-bit length.
 pub const MAP_16: u8 = 0xD9;
+/// Map with a 32-bit length.
 pub const MAP_32: u8 = 0xDA;
 
 /// Structure markers
 /// Tiny structures (0-15 fields) use 0xB0-0xBF
 pub const TINY_STRUCT_BASE: u8 = 0xB0;
+/// Maximum field count in a tiny structure.
 pub const TINY_STRUCT_MAX_FIELDS: usize = 15;
+/// Structure with an 8-bit length.
 pub const STRUCT_8: u8 = 0xDC;
+/// Structure with a 16-bit length.
 pub const STRUCT_16: u8 = 0xDD;
 
-/// Structure tags for graph types
+/// Node structure tag.
 pub const NODE_TAG: u8 = 0x4E; // 'N'
+/// Relationship structure tag.
 pub const RELATIONSHIP_TAG: u8 = 0x52; // 'R'
+/// Unbound relationship structure tag.
 pub const UNBOUND_RELATIONSHIP_TAG: u8 = 0x72; // 'r'
+/// Path structure tag.
 pub const PATH_TAG: u8 = 0x50; // 'P'
 
-/// Structure tags for temporal types
+/// Date structure tag.
 pub const DATE_TAG: u8 = 0x44; // 'D'
+/// Time structure tag.
 pub const TIME_TAG: u8 = 0x54; // 'T'
+/// Local time structure tag.
 pub const LOCAL_TIME_TAG: u8 = 0x74; // 't'
+/// Date time structure tag.
 pub const DATE_TIME_TAG: u8 = 0x46; // 'F' (with offset)
+/// Date time zone structure tag.
 pub const DATE_TIME_ZONE_TAG: u8 = 0x66; // 'f' (with zone name)
+/// Local date time structure tag.
 pub const LOCAL_DATE_TIME_TAG: u8 = 0x64; // 'd'
+/// Duration structure tag.
 pub const DURATION_TAG: u8 = 0x45; // 'E'
 
-/// Structure tags for spatial types
+/// Point 2d structure tag.
 pub const POINT_2D_TAG: u8 = 0x58; // 'X'
+/// Point 3d structure tag.
 pub const POINT_3D_TAG: u8 = 0x59; // 'Y'
 
 /// Check if a byte is a tiny integer marker (-16 to 127)
@@ -106,7 +138,7 @@ pub fn decode_tiny_int(marker: u8) -> i8 {
 /// Check if an integer can be encoded as a tiny int
 #[inline]
 pub fn can_encode_tiny_int(value: i64) -> bool {
-    value >= -16 && value <= 127
+    (-16..=127).contains(&value)
 }
 
 /// Check if a byte is a tiny string marker (0x80-0x8F)
@@ -236,8 +268,14 @@ mod tests {
         // Verify non-overlapping ranges
         assert_ne!(NULL, FALSE);
         assert_ne!(NULL, TRUE);
-        assert!(TINY_STRING_BASE < TINY_LIST_BASE);
-        assert!(TINY_LIST_BASE < TINY_MAP_BASE);
-        assert!(TINY_MAP_BASE < TINY_STRUCT_BASE);
+        let bases = [
+            TINY_STRING_BASE,
+            TINY_LIST_BASE,
+            TINY_MAP_BASE,
+            TINY_STRUCT_BASE,
+        ];
+        for pair in bases.windows(2) {
+            assert_eq!(pair[1] - pair[0], 16);
+        }
     }
 }

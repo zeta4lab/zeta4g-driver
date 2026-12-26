@@ -20,8 +20,8 @@
 use bytes::{Buf, BufMut, BytesMut};
 use tokio_util::codec::{Decoder, Encoder};
 
-use super::packstream::{decode, encode, PackStreamValue};
 use super::message::{BoltRequest, BoltResponse};
+use super::packstream::{decode, encode, PackStreamValue};
 use super::BoltError;
 
 /// Maximum chunk size (16KB)
@@ -117,7 +117,7 @@ impl Decoder for BoltCodec {
                 let message_data = self.message_buffer.split();
                 self.in_message = false;
 
-                let value = decode(&message_data).map_err(|e| BoltError::PackStream(e))?;
+                let value = decode(&message_data).map_err(BoltError::PackStream)?;
 
                 return Ok(Some(value));
             }
@@ -150,7 +150,7 @@ impl Encoder<PackStreamValue> for BoltCodec {
     type Error = BoltError;
 
     fn encode(&mut self, item: PackStreamValue, dst: &mut BytesMut) -> Result<(), Self::Error> {
-        let encoded = encode(&item).map_err(|e| BoltError::PackStream(e))?;
+        let encoded = encode(&item).map_err(BoltError::PackStream)?;
         self.encode_chunked(&encoded, dst);
         Ok(())
     }
@@ -182,8 +182,8 @@ impl Decoder for BoltRequestCodec {
                     .as_structure()
                     .ok_or_else(|| BoltError::Protocol("Expected structure".to_string()))?;
 
-                let request = BoltRequest::from_structure(structure)
-                    .map_err(|e| BoltError::PackStream(e))?;
+                let request =
+                    BoltRequest::from_structure(structure).map_err(BoltError::PackStream)?;
 
                 Ok(Some(request))
             }
@@ -228,8 +228,8 @@ impl Decoder for BoltResponseCodec {
                     .as_structure()
                     .ok_or_else(|| BoltError::Protocol("Expected structure".to_string()))?;
 
-                let response = BoltResponse::from_structure(structure)
-                    .map_err(|e| BoltError::PackStream(e))?;
+                let response =
+                    BoltResponse::from_structure(structure).map_err(BoltError::PackStream)?;
 
                 Ok(Some(response))
             }
@@ -251,7 +251,7 @@ impl Encoder<BoltRequest> for BoltResponseCodec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bolt::message::{HelloMessage, SuccessMessage};
+    use crate::bolt::message::SuccessMessage;
     use crate::bolt::packstream::PackStreamStructure;
 
     #[test]
@@ -277,9 +277,10 @@ mod tests {
         let mut buf = BytesMut::new();
 
         // Encode a structure
-        let structure = PackStreamStructure::new(0x70, vec![
-            PackStreamValue::Map(std::collections::HashMap::new()),
-        ]);
+        let structure = PackStreamStructure::new(
+            0x70,
+            vec![PackStreamValue::Map(std::collections::HashMap::new())],
+        );
         let value = PackStreamValue::Structure(structure);
         codec.encode(value, &mut buf).unwrap();
 
@@ -370,7 +371,7 @@ mod tests {
 
         // Should skip empty and return the boolean
         let decoded = codec.decode(&mut buf).unwrap().unwrap();
-        assert_eq!(decoded.as_bool().unwrap(), true);
+        assert!(decoded.as_bool().unwrap());
     }
 
     #[test]
@@ -384,9 +385,18 @@ mod tests {
         codec.encode(PackStreamValue::Integer(3), &mut buf).unwrap();
 
         // Decode all
-        assert_eq!(codec.decode(&mut buf).unwrap().unwrap().as_int().unwrap(), 1);
-        assert_eq!(codec.decode(&mut buf).unwrap().unwrap().as_int().unwrap(), 2);
-        assert_eq!(codec.decode(&mut buf).unwrap().unwrap().as_int().unwrap(), 3);
+        assert_eq!(
+            codec.decode(&mut buf).unwrap().unwrap().as_int().unwrap(),
+            1
+        );
+        assert_eq!(
+            codec.decode(&mut buf).unwrap().unwrap().as_int().unwrap(),
+            2
+        );
+        assert_eq!(
+            codec.decode(&mut buf).unwrap().unwrap().as_int().unwrap(),
+            3
+        );
         assert!(codec.decode(&mut buf).unwrap().is_none());
     }
 }

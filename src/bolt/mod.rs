@@ -22,18 +22,16 @@
 //! The Bolt protocol is a binary protocol used for efficient communication
 //! between clients and graph database servers. This module provides:
 //!
-//! - **PackStream** - Binary serialization format for all data types
+//! - **PackStream** - Binary serialization of Bolt values
 //! - **Message Types** - Request/response message handling
 //! - **Handshake** - Protocol version negotiation
 //! - **Codec** - Async message framing for Tokio
 //!
 //! ## Protocol Versions
 //!
-//! This implementation supports Bolt protocol version 5.x, which includes:
-//!
-//! - Enhanced routing capabilities
-//! - Improved transaction handling
-//! - Better error reporting
+//! The direct driver negotiates Bolt 4.0–4.4 and 5.0–5.4 with Base 1.5.0.
+//! Credentials move from HELLO to LOGON at 5.1. The public message types
+//! also describe messages outside the tested direct-driver subset.
 //!
 //! ## Submodules
 //!
@@ -55,15 +53,14 @@ pub mod message;
 pub mod packstream;
 
 pub use codec::BoltResponseCodec;
-pub use error::{BoltError, BoltResult, BoltErrorCode};
+pub use error::{BoltError, BoltErrorCode, BoltResult};
 pub use handshake::{BoltVersion, BOLT_MAGIC, HANDSHAKE_RESPONSE_SIZE};
 pub use message::{
-    AccessMode, AuthToken, BeginMessage, BoltRequest, BoltResponse, DiscardMessage,
-    FailureMessage, HelloMessage, LogonMessage, Notification, NotificationSeverity,
-    PullMessage, QueryPlan, QueryStats, RecordMessage, RouteMessage, RoutingTable,
-    RunMessage, SuccessMessage,
+    AccessMode, AuthToken, BeginMessage, BoltRequest, BoltResponse, DiscardMessage, FailureMessage,
+    HelloMessage, LogonMessage, Notification, NotificationSeverity, PullMessage, QueryPlan,
+    QueryStats, RecordMessage, RouteMessage, RoutingTable, RunMessage, SuccessMessage,
 };
 pub use packstream::{
-    PackStreamDecoder, PackStreamEncoder, PackStreamError, PackStreamNode,
-    PackStreamRelationship, PackStreamStructure, PackStreamValue,
+    PackStreamDecoder, PackStreamEncoder, PackStreamError, PackStreamNode, PackStreamRelationship,
+    PackStreamStructure, PackStreamValue,
 };

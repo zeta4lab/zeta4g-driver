@@ -240,8 +240,8 @@ mod tests {
 
     #[test]
     fn test_float() {
-        let v = PackStreamValue::Float(3.14);
-        assert_eq!(v.as_float(), Some(3.14));
+        let v = PackStreamValue::Float(3.25);
+        assert_eq!(v.as_float(), Some(3.25));
         assert_eq!(v.as_int(), None);
     }
 
@@ -292,7 +292,7 @@ mod tests {
         let _: PackStreamValue = true.into();
         let _: PackStreamValue = 42i64.into();
         let _: PackStreamValue = 42i32.into();
-        let _: PackStreamValue = 3.14f64.into();
+        let _: PackStreamValue = 3.25f64.into();
         let _: PackStreamValue = "hello".into();
         let _: PackStreamValue = String::from("hello").into();
         let _: PackStreamValue = vec![1u8, 2, 3].into();
