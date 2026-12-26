@@ -15,6 +15,9 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo build --locked --example basic
 ```
 
+For a local release rehearsal on a clean checkout, run
+`cargo package --locked`. This also builds the unpacked crate.
+
 ## Verify the public Linux ARM64 release
 
 Use a new private directory. Download these files from the
@@ -97,6 +100,12 @@ Keep only sanitized results. Never point these tests at a shared database.
 
 Linux ARM64, Rust 1.99.1, `zeta4g-server 1.5.0`. The declared Rust 1.85
 minimum and other platforms were not exercised.
+
+The default run passed 287 library tests, 10 wire tests and 5 doctests.
+All 21 opt-in tests ran separately against Base (18 TCP, 3 TLS).
+The compiled example printed `Bolt 5.4 returned 42` over TCP, with custom
+PEM and DER roots, and with the native loader using a process-local
+`SSL_CERT_FILE`. The system trust store was unchanged.
 
 | Check | Observed result |
 | --- | --- |
